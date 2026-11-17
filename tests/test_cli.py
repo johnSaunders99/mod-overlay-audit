@@ -94,6 +94,26 @@ class OverlayCLI(unittest.TestCase):
         self.assertEqual(json.loads(changed.stdout)["unexpected_conflicts"], 1)
         self.assertEqual(len(json.loads(changed.stdout)["unused_expected_overwrites"]), 1)
 
+    @unittest.skipUnless(os.name == "nt", "Windows junction ancestor test")
+    def test_root_beneath_junction_is_rejected_before_scan(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            target, other = root / "target", root / "other"
+            (target / "child" / "nested").mkdir(parents=True)
+            other.mkdir()
+            sentinel = target / "child" / "nested" / "synthetic.ini"
+            sentinel.write_bytes(b"synthetic-only")
+            link = root / "linked"
+            created = subprocess.run(["cmd", "/c", "mklink", "/J", str(link), str(target)], capture_output=True)
+            self.assertEqual(created.returncode, 0, created.stderr)
+            for path in (link, link / "child", link / "child" / "nested"):
+                with self.subTest(path=path):
+                    result = self.run_audit(path, other)
+                    self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+                    self.assertIn("linked", result.stderr)
+                    self.assertEqual(result.stdout, "")
+            self.assertEqual(sentinel.read_bytes(), b"synthetic-only")
+
     def test_new_conflict_stays_unexpected_and_inputs_unchanged(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

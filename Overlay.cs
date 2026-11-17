@@ -24,8 +24,12 @@ internal static class Overlay {
         for (var i = 0; i < roots.Length; i++) {
             var root = new DirectoryInfo(roots[i]);
             if (!root.Exists) throw new DirectoryNotFoundException("cannot open mod directory: " + paths[i]);
-            if (root.Attributes.HasFlag(FileAttributes.ReparsePoint))
-                throw new ArgumentException("choose an extracted directory, not a linked root: " + paths[i]);
+            // A plain child of a junction has no ReparsePoint flag itself.
+            // Check every lexical ancestor before enumerating this layer.
+            for (DirectoryInfo? cursor = root; cursor is not null; cursor = cursor.Parent) {
+                if (cursor.Attributes.HasFlag(FileAttributes.ReparsePoint))
+                    throw new ArgumentException("choose an extracted directory, not a linked root or ancestor: " + cursor.FullName);
+            }
             var pending = new Stack<DirectoryInfo>();
             pending.Push(root);
             while (pending.TryPop(out var directory)) {
