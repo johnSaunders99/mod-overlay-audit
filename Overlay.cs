@@ -4,6 +4,8 @@ internal record Entry(int Layer, string Relative, string Full, bool Directory);
 internal record Overlap(string Path, string Kind, int[] Layers, int? Winner, bool Expected = false);
 internal record Skipped(int Layer, string Path, string Reason);
 internal record Report(string[] Layers, List<Overlap> Overlaps, List<Skipped> Unscanned) {
+    // Internal inventory for comparing load orders; keep the existing scan JSON compact.
+    internal Dictionary<string, string> EffectiveSources { get; init; } = new(StringComparer.OrdinalIgnoreCase);
     public List<string> UnusedExpectedOverwrites { get; init; } = new();
     public int Identical => Overlaps.Count(x => x.Kind == "identical");
     public int Conflicts => Overlaps.Count - Identical;
@@ -48,10 +50,13 @@ internal static class Overlay {
             }
         }
         var overlaps = new List<Overlap>();
+        var effective = new Dictionary<string, string>(Target);
         foreach (var group in groups.OrderBy(kv => kv.Key, Target)) {
             var items = group.Value;
-            if (items.Count < 2) continue;
             var layers = items.Select(x => x.Layer).Distinct().ToArray();
+            if (items.All(x => !x.Directory) && layers.Length == items.Count)
+                effective[group.Key] = roots[items[^1].Layer - 1];
+            if (items.Count < 2) continue;
             string kind;
             int? winner = null;
             if (layers.Length < items.Count) kind = "ambiguous_case";
@@ -65,7 +70,7 @@ internal static class Overlay {
             overlaps.Add(new Overlap(display, kind, layers, winner));
         }
         var skips = skipped.OrderBy(x => x.Layer).ThenBy(x => x.Path, StringComparer.Ordinal).ToList();
-        return new Report(paths, overlaps, skips);
+        return new Report(paths, overlaps, skips) { EffectiveSources = effective };
     }
 
     private static bool SameBytes(string left, string right) {

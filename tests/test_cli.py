@@ -163,6 +163,77 @@ class OverlayCLI(unittest.TestCase):
                     self.assertEqual(result.returncode, 2)
                     self.assertEqual(result.stdout, "")
 
+    def test_comparison_reversed_order_and_same_order(self):
+        args = ("--compare-order", "examples/baseline-order.json")
+        same = self.run_audit(*args, "examples/vanilla-tint", "examples/night-tint")
+        self.assertEqual(same.returncode, 0, same.stderr)
+        self.assertEqual(json.loads(same.stdout)["changed"], 0)
+        reversed_order = self.run_audit(*args, "examples/night-tint", "examples/vanilla-tint")
+        self.assertEqual(reversed_order.returncode, 1, reversed_order.stderr)
+        changes = json.loads(reversed_order.stdout)["changes"]
+        self.assertEqual({x["path"].lower() for x in changes}, {"effects/palette.ini", "ui/layout.ini"})
+        self.assertTrue(all(x["kind"] == "winner_changed" for x in changes))
+        self.assertTrue(all(Path(x["before"]).name == "night-tint" and Path(x["after"]).name == "vanilla-tint"
+                            for x in changes))
+
+    def test_comparison_added_removed_single_source_files_and_read_only(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            a, b = root / "A", root / "B"
+            a.mkdir()
+            b.mkdir()
+            files = {a / "old.ini": b"old", b / "new.ini": b"new", a / "common.ini": b"a", b / "COMMON.ini": b"b"}
+            for file, content in files.items():
+                file.write_bytes(content)
+            baseline = root / "order.json"
+            baseline.write_text('["A"]', encoding="utf-8")
+            result = self.run_audit("--compare-order", baseline, b)
+            self.assertEqual(result.returncode, 1, result.stderr)
+            changes = json.loads(result.stdout)["changes"]
+            self.assertEqual({x["kind"] for x in changes}, {"added", "removed", "winner_changed"})
+            self.assertEqual({file: file.read_bytes() for file in files}, files)
+            self.assertEqual(baseline.read_text(encoding="utf-8"), '["A"]')
+
+    def test_comparison_rejects_invalid_orders_and_policy_mix(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            baseline = Path(tmp) / "order.json"
+            for content in ("[]", "{}", "[null]", '[" "]', '["missing"]'):
+                with self.subTest(content=content):
+                    baseline.write_text(content, encoding="utf-8")
+                    self.assertEqual(self.run_audit("--compare-order", baseline, "examples/vanilla-tint").returncode, 2)
+        mixed = self.run_audit("--compare-order", "examples/baseline-order.json", "--expect-overwrites",
+                               "examples/expected-overwrites.json", "examples/vanilla-tint", "examples/night-tint")
+        self.assertEqual(mixed.returncode, 2)
+
+    def test_comparison_refuses_file_directory_ambiguity(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            a, b = root / "A", root / "B"
+            a.mkdir()
+            b.mkdir()
+            (a / "menu").write_bytes(b"ui")
+            (b / "menu").mkdir()
+            baseline = root / "order.json"
+            baseline.write_text('["A"]', encoding="utf-8")
+            result = self.run_audit("--compare-order", baseline, a, b)
+            self.assertEqual(result.returncode, 2)
+            self.assertEqual(result.stdout, "")
+            self.assertIn("ambiguous", result.stderr)
+
+    @unittest.skipUnless(os.name == "nt", "Windows junction comparison test")
+    def test_comparison_refuses_unscanned_entries(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            a, b = root / "A", root / "B"
+            a.mkdir()
+            b.mkdir()
+            subprocess.run(["cmd", "/c", "mklink", "/J", str(b / "linked"), str(a)], check=True, capture_output=True)
+            baseline = root / "order.json"
+            baseline.write_text('["A"]', encoding="utf-8")
+            result = self.run_audit("--compare-order", baseline, b)
+            self.assertEqual(result.returncode, 2)
+            self.assertIn("incomplete", result.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

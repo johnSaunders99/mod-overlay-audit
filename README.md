@@ -42,6 +42,17 @@ Windows 上此例只在忽略的 `work/` 建立暫時合成資料與 junction，
 
 這次選擇來源祖先檢查，是因為原本只檢查根目錄本身的 reparse flag，`junction/child` 及更深子目錄會繞過限制。回歸測試先重現兩個子路徑誤退出 0，再確認根目錄、子目錄和更深子目錄都退出 2。普通來源與掃描中 junction 的原有行為仍分別驗證；一般 symbolic link 仍取決於 Windows 建立連結權限。
 
+## 調整模組組合前，先看哪些資源換了來源
+
+```sh
+dotnet run --project ModOverlayAudit.csproj -- --json --compare-order examples/baseline-order.json examples/night-tint examples/vanilla-tint
+```
+
+`baseline-order.json` 是由前到後載入的來源目錄陣列，路徑相對該 JSON 所在目錄；本次順序則使用命令列位置參數。兩邊各需至少一個模組，會重新唯讀掃描兩個組合。範例把 vanilla-tint、night-tint 反轉，列出兩個 `winner_changed`：palette.ini 與 layout.ini 的來源都從 night-tint 換成 vanilla-tint。
+
+這次選擇生效來源比較，是為了在調整載入順序前看到「原本生效、現在被覆蓋」的資源；不只比較原報告中的衝突交集，單一來源檔案的 added／removed 也會列出。路徑依 Windows 大小寫規則配對，來源以正規化絕對目錄識別；輸出 `before`／`after` 來源，缺失為 null。相同內容換來源也算變更；同一來源內的內容更新則不屬於此模式。
+
+**比較模式退出碼：** 0＝生效來源相同；1＝有 added／removed／winner_changed；2＝掃描不完整、目錄缺失、路徑型態／大小寫有歧義或參數錯誤。普通檔案覆蓋本身不阻止比較；比較模式不能與 `--expect-overwrites` 混用，原有掃描模式的衝突閘門不變。測試以順序反轉、單來源增刪、相同順序、檔案／目錄衝突與 junction 驗證判定，並核對輸入內容不變。
+
 ## 接下來
-1. 對照兩版模組組合的報告，用載入順序反轉的合成組合驗證生效資源變更。
-2. 支援不落地的 ZIP 目錄檢查，另外標示逃逸路徑與超大解壓資料。
+1. 支援不落地的 ZIP 目錄檢查，另外標示逃逸路徑與超大解壓資料。
