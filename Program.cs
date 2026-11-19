@@ -1,15 +1,24 @@
 using System.Text.Json;
 using ModOverlayAudit;
 
-const string usage = "Usage: mod-overlay-audit [--json] [--expect-overwrites FILE | --compare-order FILE] MOD [MORE_MODS...] (normal scan requires 2+ mods)";
+const string usage = "Usage: mod-overlay-audit [--json] [--expect-overwrites FILE | --compare-order FILE] MOD [MORE_MODS...] (normal scan requires 2+ mods)\nZIP metadata: mod-overlay-audit [--json] --zip ARCHIVE [--max-unpacked-mib N]";
 if (args is ["--help"]) { Console.WriteLine(usage); return 0; }
 try {
     var json = false;
     string? manifest = null;
     string? baselineOrder = null;
+    string? zip = null;
+    long? maxUnpackedMiB = null;
     var roots = new List<string>();
     for (var i = 0; i < args.Length; i++) {
         if (args[i] == "--json" && !json) json = true;
+        else if (args[i] == "--zip" && zip is null && i + 1 < args.Length &&
+                !args[i + 1].StartsWith("--", StringComparison.Ordinal)) zip = args[++i];
+        else if (args[i] == "--max-unpacked-mib" && maxUnpackedMiB is null && i + 1 < args.Length) {
+            if (!long.TryParse(args[++i], out long n) || n <= 0 || n > long.MaxValue / (1024 * 1024))
+                throw new ArgumentException("--max-unpacked-mib expects a positive integer within the supported byte range");
+            maxUnpackedMiB = n;
+        }
         else if (args[i] == "--compare-order" && baselineOrder is null && i + 1 < args.Length &&
                 !args[i + 1].StartsWith("--", StringComparison.Ordinal)) baselineOrder = args[++i];
         else if (args[i] == "--expect-overwrites" && manifest is null && i + 1 < args.Length &&
@@ -17,6 +26,19 @@ try {
         else if (args[i].StartsWith("--", StringComparison.Ordinal)) throw new ArgumentException(usage);
         else roots.Add(args[i]);
     }
+    if (zip is not null) {
+        if (roots.Count != 0 || manifest is not null || baselineOrder is not null) throw new ArgumentException(usage);
+        var audit = ZipAudit.Scan(zip, (maxUnpackedMiB ?? 512) * 1024 * 1024);
+        if (json) Console.WriteLine(JsonSerializer.Serialize(audit, new JsonSerializerOptions {
+            PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower, WriteIndented = true
+        }));
+        else {
+            foreach (var issue in audit.Issues) Console.WriteLine($"{issue.Kind,-20} {JsonSerializer.Serialize(issue.Path)}");
+            Console.WriteLine($"{audit.Entries} ZIP entries | {audit.DeclaredUnpackedBytes} declared unpacked bytes | {audit.Issues.Count} issues");
+        }
+        return audit.Passed ? 0 : 1;
+    }
+    if (maxUnpackedMiB is not null) throw new ArgumentException(usage);
     if (roots.Count < (baselineOrder is null ? 2 : 1) || (baselineOrder is not null && manifest is not null))
         throw new ArgumentException(usage);
     if (baselineOrder is not null) {
@@ -49,7 +71,7 @@ try {
         Console.WriteLine($"{result.Conflicts} conflicts ({result.ExpectedOverwrites} expected, {result.UnexpectedConflicts} unexpected) | {result.Identical} identical | {result.Unscanned.Count} unscanned");
     }
     return result.Unscanned.Count > 0 ? 2 : result.UnexpectedConflicts > 0 || result.UnusedExpectedOverwrites.Count > 0 ? 1 : 0;
-} catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException or JsonException) {
+} catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException or JsonException or InvalidDataException) {
     Console.Error.WriteLine("mod-overlay-audit: " + e.Message);
     return 2;
 }

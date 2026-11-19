@@ -54,5 +54,20 @@ dotnet run --project ModOverlayAudit.csproj -- --json --compare-order examples/b
 
 **比較模式退出碼：** 0＝生效來源相同；1＝有 added／removed／winner_changed；2＝掃描不完整、目錄缺失、路徑型態／大小寫有歧義或參數錯誤。普通檔案覆蓋本身不阻止比較；比較模式不能與 `--expect-overwrites` 混用，原有掃描模式的衝突閘門不變。測試以順序反轉、單來源增刪、相同順序、檔案／目錄衝突與 junction 驗證判定，並核對輸入內容不變。
 
+## 不解壓，先檢查 ZIP 的目錄資訊
+
+```sh
+dotnet run --project ModOverlayAudit.csproj -- --json --zip mod.zip --max-unpacked-mib 512
+python examples/zip_demo.py
+```
+
+選擇先檢查 ZIP 目錄，是為了在解壓前看見路徑逃逸與 Windows 路徑碰撞。此模式只讀 ZIP central directory，不讀取或解壓成員內容；範例只在 work/ 建立兩份合成 ZIP，clean 退出 0，包含上層路徑與大小寫別名的 unsafe 退出 1，再清理暫存資料。
+
+檢查 rooted／磁碟／上層路徑、非法 Windows 元件與保留裝置名稱、大小寫不敏感的重複檔案、含隱含父目錄的 file/directory 衝突，以及 Unix symlink metadata。命名規則依據上方連結的 Microsoft 文件；文字輸出以 JSON 字串顯示 entry 路徑，避免控制字元改變終端畫面。宣告解壓總量預設最多 512 MiB，可用正整數 `--max-unpacked-mib` 調整，恰好達標可通過；1 MiB 為 1048576 bytes。為限制目錄檢查範圍，僅接受 1–10000 個 entry。
+
+**ZIP 模式退出碼：** 0＝目錄 metadata 未發現上述問題；1＝發現問題；2＝檔案不可讀、格式錯誤、entry 數量超出範圍或參數錯誤。此模式獨立使用，不與目錄、預期覆蓋或順序比較混用。宣告大小與 metadata 不能證明成員資料完整或可安全解壓；成員內容及跨 ZIP 內容衝突尚未檢查。既有已解壓目錄的位元組比較仍使用原入口。
+
+測試用合成 ZIP 驗證上層路徑、保留名稱、大小寫別名、兩種 entry 順序的型態衝突、1 MiB 邊界、Unix link、壞檔，以及原始 ZIP 位元組與資料夾內容不變。
+
 ## 接下來
-1. 支援不落地的 ZIP 目錄檢查，另外標示逃逸路徑與超大解壓資料。
+1. 在不落地的前提下比較兩份 ZIP 的同名資源內容，以限量串流驗證相同／覆蓋及損壞資料的失敗路徑。

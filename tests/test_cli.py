@@ -3,6 +3,7 @@ import os
 import subprocess
 import tempfile
 import unittest
+import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -233,6 +234,83 @@ class OverlayCLI(unittest.TestCase):
             result = self.run_audit("--compare-order", baseline, b)
             self.assertEqual(result.returncode, 2)
             self.assertIn("incomplete", result.stderr)
+
+    def test_zip_paths_aliases_and_no_extraction(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            file = Path(tmp) / "synthetic.zip"
+            with zipfile.ZipFile(file, "w") as archive:
+                for path in ("../escape.ini", "/rooted.ini", "C:drive.ini", "NUL.txt", "COM¹.ini",
+                             "trailing./file.ini", "effects/a.ini", "EFFECTS/A.ini"):
+                    archive.writestr(path, "synthetic")
+            original = file.read_bytes()
+            result = self.run_audit("--zip", file)
+            self.assertEqual(result.returncode, 1, result.stderr)
+            issues = json.loads(result.stdout)["issues"]
+            self.assertEqual(sum(x["kind"] == "unsafe_path" for x in issues), 6)
+            self.assertEqual(sum(x["kind"] == "duplicate_path" for x in issues), 1)
+            self.assertEqual(file.read_bytes(), original)
+            self.assertEqual(list(Path(tmp).iterdir()), [file])
+
+    def test_zip_file_directory_conflict_in_both_entry_orders(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            file = Path(tmp) / "synthetic.zip"
+            for paths in (("menu", "menu/layout.ini"), ("menu/layout.ini", "menu")):
+                with self.subTest(paths=paths):
+                    with zipfile.ZipFile(file, "w") as archive:
+                        for path in paths:
+                            archive.writestr(path, "synthetic")
+                    result = self.run_audit("--zip", file)
+                    self.assertEqual(result.returncode, 1, result.stderr)
+                    self.assertIn("file_directory", {x["kind"] for x in json.loads(result.stdout)["issues"]})
+
+    def test_zip_size_limit_equal_then_over_and_unix_link(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            file = Path(tmp) / "synthetic.zip"
+            for size, code in ((1048576, 0), (1048577, 1)):
+                with self.subTest(size=size):
+                    with zipfile.ZipFile(file, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+                        archive.writestr("data.bin", b"x" * size)
+                    result = self.run_audit("--zip", file, "--max-unpacked-mib", "1")
+                    self.assertEqual(result.returncode, code, result.stderr)
+                    self.assertEqual(json.loads(result.stdout)["declared_unpacked_bytes"], size)
+            with zipfile.ZipFile(file, "w") as archive:
+                info = zipfile.ZipInfo("linked.ini")
+                info.create_system = 3
+                info.external_attr = 0o120777 << 16
+                archive.writestr(info, "target.ini")
+            self.assertEqual(json.loads(self.run_audit("--zip", file).stdout)["issues"][0]["kind"], "unix_symlink")
+
+    def test_zip_invalid_archive_and_mode_options(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            file = Path(tmp) / "not.zip"
+            file.write_bytes(b"not a ZIP")
+            self.assertEqual(self.run_audit("--zip", file).returncode, 2)
+            for value in ("0", "-1", "1.5", "999999999999999"):
+                with self.subTest(value=value):
+                    self.assertEqual(self.run_audit("--zip", file, "--max-unpacked-mib", value).returncode, 2)
+            self.assertEqual(self.run_audit("--zip", file, "examples/vanilla-tint").returncode, 2)
+            self.assertEqual(self.run_audit("--max-unpacked-mib", "1", "examples/vanilla-tint", "examples/night-tint").returncode, 2)
+
+    def test_zip_entry_count_boundaries(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            file = Path(tmp) / "entries.zip"
+            for count, code in ((0, 2), (10000, 0), (10001, 2)):
+                with self.subTest(count=count):
+                    with zipfile.ZipFile(file, "w") as archive:
+                        for index in range(count):
+                            archive.writestr(f"data/{index}.ini", "")
+                    result = self.run_audit("--zip", file)
+                    self.assertEqual(result.returncode, code, result.stderr)
+
+    def test_zip_text_output_escapes_untrusted_control_characters(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            file = Path(tmp) / "controls.zip"
+            with zipfile.ZipFile(file, "w") as archive:
+                archive.writestr("\x1b[2Jhidden.ini", "synthetic")
+            result = subprocess.run(["dotnet", self.dll, "--zip", str(file)], capture_output=True, text=True)
+            self.assertEqual(result.returncode, 1, result.stderr)
+            self.assertNotIn("\x1b", result.stdout)
+            self.assertIn("\\u001b", result.stdout.lower())
 
 
 if __name__ == "__main__":
