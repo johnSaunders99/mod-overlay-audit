@@ -14,6 +14,10 @@ internal static class ZipAudit {
 
     internal static ZipReport Scan(string path, long maximum) {
         using var archive = ZipFile.OpenRead(path);
+        return Scan(archive, path, maximum);
+    }
+
+    internal static ZipReport Scan(ZipArchive archive, string path, long maximum) {
         if (archive.Entries.Count == 0 || archive.Entries.Count > 10000)
             throw new InvalidDataException("ZIP must contain 1..10000 entries for this metadata check");
         var seen = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
@@ -26,10 +30,10 @@ internal static class ZipAudit {
             } else seen[name] = directory;
         }
         foreach (var entry in archive.Entries) {
-            if (entry.Length > long.MaxValue - total)
+            if (entry.Length < 0 || entry.Length > long.MaxValue - total)
                 throw new InvalidDataException("ZIP declared size exceeds the supported integer range");
             total += entry.Length;
-            string name = entry.FullName.Replace('\\', '/');
+            string name = TargetPath(entry);
             bool directory = name.EndsWith('/');
             string relative = name.TrimEnd('/');
             var parts = relative.Split('/');
@@ -48,4 +52,6 @@ internal static class ZipAudit {
         if (total > maximum) issues.Add(new ZipIssue("(archive)", "unpacked_size_limit"));
         return new ZipReport(path, archive.Entries.Count, total, maximum, issues);
     }
+
+    internal static string TargetPath(ZipArchiveEntry entry) => entry.FullName.Replace('\\', '/');
 }

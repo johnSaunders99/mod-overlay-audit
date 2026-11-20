@@ -1,17 +1,19 @@
 using System.Text.Json;
 using ModOverlayAudit;
 
-const string usage = "Usage: mod-overlay-audit [--json] [--expect-overwrites FILE | --compare-order FILE] MOD [MORE_MODS...] (normal scan requires 2+ mods)\nZIP metadata: mod-overlay-audit [--json] --zip ARCHIVE [--max-unpacked-mib N]";
+const string usage = "Usage: mod-overlay-audit [--json] [--expect-overwrites FILE | --compare-order FILE] MOD [MORE_MODS...] (normal scan requires 2+ mods)\nZIP metadata: mod-overlay-audit [--json] --zip ARCHIVE [--max-unpacked-mib N]\nZIP contents: mod-overlay-audit [--json] --compare-zips FIRST SECOND [--max-unpacked-mib N]";
 if (args is ["--help"]) { Console.WriteLine(usage); return 0; }
 try {
     var json = false;
     string? manifest = null;
     string? baselineOrder = null;
     string? zip = null;
+    bool compareZips = false;
     long? maxUnpackedMiB = null;
     var roots = new List<string>();
     for (var i = 0; i < args.Length; i++) {
         if (args[i] == "--json" && !json) json = true;
+        else if (args[i] == "--compare-zips" && !compareZips) compareZips = true;
         else if (args[i] == "--zip" && zip is null && i + 1 < args.Length &&
                 !args[i + 1].StartsWith("--", StringComparison.Ordinal)) zip = args[++i];
         else if (args[i] == "--max-unpacked-mib" && maxUnpackedMiB is null && i + 1 < args.Length) {
@@ -25,6 +27,20 @@ try {
                 !args[i + 1].StartsWith("--", StringComparison.Ordinal)) manifest = args[++i];
         else if (args[i].StartsWith("--", StringComparison.Ordinal)) throw new ArgumentException(usage);
         else roots.Add(args[i]);
+    }
+    if (compareZips) {
+        if (roots.Count != 2 || zip is not null || manifest is not null || baselineOrder is not null)
+            throw new ArgumentException(usage);
+        var comparison = ZipCompare.Run(roots[0], roots[1], (maxUnpackedMiB ?? 512) * 1024 * 1024);
+        if (json) Console.WriteLine(JsonSerializer.Serialize(comparison, new JsonSerializerOptions {
+            PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower, WriteIndented = true
+        }));
+        else {
+            foreach (var hit in comparison.Overlaps)
+                Console.WriteLine($"{hit.Kind,-20} {JsonSerializer.Serialize(hit.LeftPath)} -> {JsonSerializer.Serialize(hit.RightPath)}");
+            Console.WriteLine($"{comparison.Conflicts} conflicts | {comparison.Identical} identical");
+        }
+        return comparison.Conflicts == 0 ? 0 : 1;
     }
     if (zip is not null) {
         if (roots.Count != 0 || manifest is not null || baselineOrder is not null) throw new ArgumentException(usage);

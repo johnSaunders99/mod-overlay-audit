@@ -1,5 +1,6 @@
 import json
 import os
+import struct
 import subprocess
 import tempfile
 import unittest
@@ -311,6 +312,66 @@ class OverlayCLI(unittest.TestCase):
             self.assertEqual(result.returncode, 1, result.stderr)
             self.assertNotIn("\x1b", result.stdout)
             self.assertIn("\\u001b", result.stdout.lower())
+
+    def test_compare_zips_streams_common_files_only_and_does_not_extract(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            a, b = [Path(tmp) / name for name in ("base.zip", "overlay.zip")]
+            payload = b"z" * (64 * 1024 + 7)
+            with zipfile.ZipFile(a, "w") as archive:
+                archive.writestr("Effects/palette.ini", payload + b"x")
+                archive.writestr("ui/layout.ini", payload)
+                archive.writestr("empty.ini", b"")
+                archive.writestr("notes.txt", b"base note")
+                archive.writestr("first-only.ini", b"1")
+            with zipfile.ZipFile(b, "w", zipfile.ZIP_DEFLATED) as archive:
+                archive.writestr("effects/palette.ini", payload + b"y")
+                archive.writestr("ui/layout.ini", payload)
+                archive.writestr("empty.ini", b"")
+                archive.writestr("notes.txt", b"longer overlay note")
+                archive.writestr("second-only.ini", b"2")
+            original = [path.read_bytes() for path in (a, b)]
+            result = self.run_audit("--compare-zips", a, b)
+            self.assertEqual(result.returncode, 1, result.stderr)
+            report = json.loads(result.stdout)
+            self.assertEqual((report["conflicts"], report["identical"]), (2, 2))
+            self.assertIn(dict(left_path="Effects/palette.ini", right_path="effects/palette.ini", kind="overwrite"),
+                          report["overlaps"])
+            same = self.run_audit("--compare-zips", a, a)
+            self.assertEqual(same.returncode, 0, same.stderr)
+            self.assertEqual(json.loads(same.stdout)["identical"], 5)
+            self.assertEqual([path.read_bytes() for path in (a, b)], original)
+            self.assertEqual(set(Path(tmp).iterdir()), {a, b})
+
+    def test_compare_zips_rejects_metadata_or_payload_errors(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            a, b = [Path(tmp) / name for name in ("base.zip", "overlay.zip")]
+            payload = b"synthetic sample"
+            with zipfile.ZipFile(a, "w") as archive:
+                archive.writestr("data.ini", payload)
+            for size, error in ((len(payload) - 1, "exceeds declared size"),
+                                (len(payload) + 1, "cannot verify member")):
+                with self.subTest(size=size):
+                    damaged = bytearray(a.read_bytes())
+                    index = damaged.index(b"PK\x01\x02")
+                    struct.pack_into("<I", damaged, index + 24, size)
+                    b.write_bytes(damaged)
+                    result = self.run_audit("--compare-zips", a, b)
+                    self.assertEqual(result.returncode, 2, result.stderr)
+                    self.assertIn(error, result.stderr)
+                    self.assertEqual(result.stdout, "")
+            b.write_bytes(a.read_bytes().replace(payload, b"synthetic Sample"))
+            result = self.run_audit("--compare-zips", a, b)
+            self.assertEqual(result.returncode, 2, result.stderr)
+            self.assertIn("CRC-32", result.stderr)
+            with zipfile.ZipFile(b, "w", zipfile.ZIP_DEFLATED) as archive:
+                archive.writestr("data.ini", b"x" * 1048577)
+            result = self.run_audit("--compare-zips", a, b, "--max-unpacked-mib", "1")
+            self.assertEqual(result.returncode, 2, result.stderr)
+            self.assertIn("unpacked_size_limit", result.stderr)
+            with zipfile.ZipFile(b, "w") as archive:
+                archive.writestr("../synthetic.ini", "test")
+            self.assertEqual(self.run_audit("--compare-zips", a, b).returncode, 2)
+            self.assertEqual(self.run_audit("--compare-zips", a, b, "--zip", a).returncode, 2)
 
 
 if __name__ == "__main__":

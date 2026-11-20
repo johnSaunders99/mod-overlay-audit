@@ -65,9 +65,20 @@ python examples/zip_demo.py
 
 檢查 rooted／磁碟／上層路徑、非法 Windows 元件與保留裝置名稱、大小寫不敏感的重複檔案、含隱含父目錄的 file/directory 衝突，以及 Unix symlink metadata。命名規則依據上方連結的 Microsoft 文件；文字輸出以 JSON 字串顯示 entry 路徑，避免控制字元改變終端畫面。宣告解壓總量預設最多 512 MiB，可用正整數 `--max-unpacked-mib` 調整，恰好達標可通過；1 MiB 為 1048576 bytes。為限制目錄檢查範圍，僅接受 1–10000 個 entry。
 
-**ZIP 模式退出碼：** 0＝目錄 metadata 未發現上述問題；1＝發現問題；2＝檔案不可讀、格式錯誤、entry 數量超出範圍或參數錯誤。此模式獨立使用，不與目錄、預期覆蓋或順序比較混用。宣告大小與 metadata 不能證明成員資料完整或可安全解壓；成員內容及跨 ZIP 內容衝突尚未檢查。既有已解壓目錄的位元組比較仍使用原入口。
+**ZIP 目錄預檢退出碼：** 0＝目錄 metadata 未發現上述問題；1＝發現問題；2＝檔案不可讀、格式錯誤、entry 數量超出範圍或參數錯誤。此模式獨立使用，不與目錄、預期覆蓋或順序比較混用。宣告大小與 metadata 不能證明成員資料完整；要比較同名檔案內容，使用下方的 ZIP 比較模式。已解壓目錄仍使用原入口。
 
 測試用合成 ZIP 驗證上層路徑、保留名稱、大小寫別名、兩種 entry 順序的型態衝突、1 MiB 邊界、Unix link、壞檔，以及原始 ZIP 位元組與資料夾內容不變。
 
+## 比較兩份 ZIP 的同名檔案
+
+```sh
+dotnet run --project ModOverlayAudit.csproj -- --json --compare-zips base.zip overlay.zip
+python examples/zip_compare_demo.py
+```
+
+兩份 ZIP 先各自通過目錄預檢（可共用 `--max-unpacked-mib` 門檻），再以 Windows 大小寫規則配對同路徑的檔案。工具分塊讀取成員，不落地、不修改 ZIP；比對的是實際位元組，另外核對成員長度與 CRC-32。範例中 palette.ini 會被不同內容覆蓋，而 layout.ini 相同。
+
+比較模式退出 0 表示共同路徑沒有不同的檔案（也可能沒有共同檔案）；1 表示至少一筆 `overwrite`；2 表示目錄、大小或讀出的成員資料無法驗證。沒有共同路徑的成員不讀 payload；此模式不檢查不同 ZIP 間檔案對目錄的衝突。只想看目錄資訊時仍用 `--zip`。
+
 ## 接下來
-1. 在不落地的前提下比較兩份 ZIP 的同名資源內容，以限量串流驗證相同／覆蓋及損壞資料的失敗路徑。
+檢查跨 ZIP 檔案與父目錄佔用同一路徑的衝突，並用兩種層順序驗收。
