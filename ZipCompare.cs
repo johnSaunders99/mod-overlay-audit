@@ -16,33 +16,37 @@ internal static class ZipCompare {
     internal static ZipComparison Run(string before, string after, long maxBytes) {
         using var a = ZipFile.OpenRead(before);
         using var b = ZipFile.OpenRead(after);
-        CheckMetadata(a, before, "first", maxBytes);
-        CheckMetadata(b, after, "second", maxBytes);
-        var later = b.Entries.Select(entry => (Name: ZipAudit.TargetPath(entry), Entry: entry))
-            .Where(item => !item.Name.EndsWith('/')).ToDictionary(item => item.Name, item => item.Entry, Paths);
+        var earlier = CheckMetadata(a, before, "first", maxBytes);
+        var later = CheckMetadata(b, after, "second", maxBytes);
         var hits = new List<ZipOverlap>();
         var leftBuffer = new byte[64 * 1024];
         var rightBuffer = new byte[leftBuffer.Length];
-        foreach (var entry in a.Entries.OrderBy(ZipAudit.TargetPath, Paths)) {
-            string name = ZipAudit.TargetPath(entry);
-            if (name.EndsWith('/') || !later.TryGetValue(name, out var other)) continue;
+        foreach (var first in earlier.Values.OrderBy(member => member.Path, Paths)) {
+            if (!later.TryGetValue(first.Path, out var second)) continue;
+            if (first.File is null || second.File is null) {
+                if (first.File is not null || second.File is not null)
+                    hits.Add(new ZipOverlap(first.DisplayPath, second.DisplayPath, "file_directory"));
+                continue;
+            }
             bool same;
             try {
-                same = SameContent(entry, other, leftBuffer, rightBuffer);
+                same = SameContent(first.File, second.File, leftBuffer, rightBuffer);
             } catch (Exception e) when (e is IOException or InvalidDataException or NotSupportedException) {
-                throw new InvalidDataException($"cannot verify member {JsonSerializer.Serialize(name)}: {e.Message}", e);
+                throw new InvalidDataException($"cannot verify member {JsonSerializer.Serialize(first.Path)}: {e.Message}", e);
             }
-            hits.Add(new ZipOverlap(name, ZipAudit.TargetPath(other), same ? "identical" : "overwrite"));
+            hits.Add(new ZipOverlap(first.Path, second.Path, same ? "identical" : "overwrite"));
         }
         return new ZipComparison(before, after, hits);
     }
 
-    private static void CheckMetadata(ZipArchive archive, string path, string side, long maximum) {
-        var audit = ZipAudit.Scan(archive, path, maximum);
+    private static IReadOnlyDictionary<string, ZipMember> CheckMetadata(
+        ZipArchive archive, string path, string side, long maximum) {
+        var (audit, members) = ZipAudit.Inspect(archive, path, maximum);
         if (!audit.Passed) {
             var first = audit.Issues[0];
             throw new InvalidDataException($"{side} ZIP failed metadata checks: {first.Kind} at {JsonSerializer.Serialize(first.Path)}; inspect with --zip");
         }
+        return members;
     }
 
     private static bool SameContent(ZipArchiveEntry left, ZipArchiveEntry right, byte[] x, byte[] y) {

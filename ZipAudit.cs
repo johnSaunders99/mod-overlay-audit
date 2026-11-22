@@ -4,6 +4,9 @@ using System.Text.RegularExpressions;
 namespace ModOverlayAudit;
 
 internal record ZipIssue(string Path, string Kind);
+internal record ZipMember(string Path, ZipArchiveEntry? File) {
+    public string DisplayPath => File is null ? Path + "/" : Path;
+}
 internal record ZipReport(string Archive, int Entries, long DeclaredUnpackedBytes, long MaxUnpackedBytes, List<ZipIssue> Issues) {
     public bool Passed => Issues.Count == 0;
 }
@@ -14,20 +17,21 @@ internal static class ZipAudit {
 
     internal static ZipReport Scan(string path, long maximum) {
         using var archive = ZipFile.OpenRead(path);
-        return Scan(archive, path, maximum);
+        return Inspect(archive, path, maximum).Report;
     }
 
-    internal static ZipReport Scan(ZipArchive archive, string path, long maximum) {
+    internal static (ZipReport Report, IReadOnlyDictionary<string, ZipMember> Members) Inspect(
+        ZipArchive archive, string path, long maximum) {
         if (archive.Entries.Count == 0 || archive.Entries.Count > 10000)
             throw new InvalidDataException("ZIP must contain 1..10000 entries for this metadata check");
-        var seen = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
+        var members = new Dictionary<string, ZipMember>(StringComparer.OrdinalIgnoreCase);
         var issues = new List<ZipIssue>();
         long total = 0;
-        void Register(string name, bool directory) {
-            if (seen.TryGetValue(name, out var priorDirectory)) {
-                if (directory != priorDirectory) issues.Add(new ZipIssue(name, "file_directory"));
-                else if (!directory) issues.Add(new ZipIssue(name, "duplicate_path"));
-            } else seen[name] = directory;
+        void Register(string name, ZipArchiveEntry? file) {
+            if (members.TryGetValue(name, out var prior)) {
+                if ((file is null) != (prior.File is null)) issues.Add(new ZipIssue(name, "file_directory"));
+                else if (file is not null) issues.Add(new ZipIssue(name, "duplicate_path"));
+            } else members[name] = new ZipMember(name, file);
         }
         foreach (var entry in archive.Entries) {
             if (entry.Length < 0 || entry.Length > long.MaxValue - total)
@@ -45,13 +49,13 @@ internal static class ZipAudit {
             }
             if (((entry.ExternalAttributes >> 16) & 0xF000) == 0xA000)
                 issues.Add(new ZipIssue(relative, "unix_symlink"));
-            Register(relative, directory);
+            Register(relative, directory ? null : entry);
             for (int slash = relative.IndexOf('/'); slash >= 0; slash = relative.IndexOf('/', slash + 1))
-                Register(relative[..slash], true);
+                Register(relative[..slash], null);
         }
         if (total > maximum) issues.Add(new ZipIssue("(archive)", "unpacked_size_limit"));
-        return new ZipReport(path, archive.Entries.Count, total, maximum, issues);
+        return (new ZipReport(path, archive.Entries.Count, total, maximum, issues), members);
     }
 
-    internal static string TargetPath(ZipArchiveEntry entry) => entry.FullName.Replace('\\', '/');
+    private static string TargetPath(ZipArchiveEntry entry) => entry.FullName.Replace('\\', '/');
 }

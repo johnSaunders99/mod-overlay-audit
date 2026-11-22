@@ -76,9 +76,11 @@ dotnet run --project ModOverlayAudit.csproj -- --json --compare-zips base.zip ov
 python examples/zip_compare_demo.py
 ```
 
-兩份 ZIP 先各自通過目錄預檢（可共用 `--max-unpacked-mib` 門檻），再以 Windows 大小寫規則配對同路徑的檔案。工具分塊讀取成員，不落地、不修改 ZIP；比對的是實際位元組，另外核對成員長度與 CRC-32。範例中 palette.ini 會被不同內容覆蓋，而 layout.ini 相同。
+兩份 ZIP 先各自通過目錄預檢（可共用 `--max-unpacked-mib` 門檻），再以 Windows 大小寫規則配對同路徑。工具分塊讀取成員，不落地、不修改 ZIP；比對的是實際位元組，另外核對成員長度與 CRC-32。範例中 palette.ini 會被不同內容覆蓋，而 layout.ini 相同。
 
-比較模式退出 0 表示共同路徑沒有不同的檔案（也可能沒有共同檔案）；1 表示至少一筆 `overwrite`；2 表示目錄、大小或讀出的成員資料無法驗證。沒有共同路徑的成員不讀 payload；此模式不檢查不同 ZIP 間檔案對目錄的衝突。只想看目錄資訊時仍用 `--zip`。
+若兩邊分別把同一路徑用作檔案和目錄，回報 `file_directory`，並用結尾的 `/` 標明哪一側是目錄。目錄既可由 ZIP 明確宣告，也可由子檔案推得：例如 `menu` 和 `Menu/item.ini` 在 Windows 目標上不能共存。這類衝突不會被當成普通檔案覆蓋。
+
+比較模式退出 0 表示共同路徑沒有衝突（也可能沒有共同路徑）；1 表示至少一筆 `overwrite` 或 `file_directory`；2 表示目錄、大小或讀出的成員資料無法驗證。沒有配對到另一個檔案的成員不讀 payload；只想看單份 ZIP 的目錄資訊時仍用 `--zip`。
 
 ## 接下來
-檢查跨 ZIP 檔案與父目錄佔用同一路徑的衝突，並用兩種層順序驗收。
+增加可選的單側資源清單，以只在前一版存在的檔案、只在新版存在的檔案驗證分類；清單不改變既有衝突退出碼。

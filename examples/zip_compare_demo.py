@@ -9,10 +9,11 @@ work = ROOT / "work"
 work.mkdir(exist_ok=True)
 with tempfile.TemporaryDirectory(dir=work) as tmp:
     left, right = (Path(tmp) / name for name in ("base.zip", "overlay.zip"))
-    for file, palette in ((left, b"color=blue"), (right, b"color=gold")):
+    for file, palette, menu in ((left, b"color=blue", "menu"), (right, b"color=gold", "Menu/item.ini")):
         with zipfile.ZipFile(file, "w", compression=zipfile.ZIP_DEFLATED) as archive:
             archive.writestr("effects/palette.ini", palette)
             archive.writestr("ui/layout.ini", b"spacing=4")
+            archive.writestr(menu, b"synthetic menu")
     result = subprocess.run(["dotnet", "run", "--project", str(ROOT / "ModOverlayAudit.csproj"),
                              "--", "--json", "--compare-zips", str(left), str(right)], cwd=ROOT)
     raise SystemExit(result.returncode)

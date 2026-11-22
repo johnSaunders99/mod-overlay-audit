@@ -342,6 +342,31 @@ class OverlayCLI(unittest.TestCase):
             self.assertEqual([path.read_bytes() for path in (a, b)], original)
             self.assertEqual(set(Path(tmp).iterdir()), {a, b})
 
+    def test_compare_zips_finds_explicit_and_implied_directory_conflicts_in_both_orders(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            a, b = [Path(tmp) / name for name in ("file.zip", "dir.zip")]
+            with zipfile.ZipFile(a, "w") as archive:
+                archive.writestr("Menu", b"file")
+                archive.writestr("Themes/empty", b"file")
+            with zipfile.ZipFile(b, "w") as archive:
+                archive.writestr("menu/items/start.ini", b"child")
+                archive.writestr("themes/EMPTY/", b"")
+            for first, second in ((a, b), (b, a)):
+                with self.subTest(first=first.name):
+                    result = self.run_audit("--compare-zips", first, second)
+                    self.assertEqual(result.returncode, 1, result.stderr)
+                    report = json.loads(result.stdout)
+                    self.assertEqual((report["conflicts"], report["identical"]), (2, 0))
+                    names1, names2 = ("Menu", "Themes/empty"), ("menu/", "themes/EMPTY/")
+                    if first == b:
+                        names1, names2 = names2, names1
+                    self.assertEqual(report["overlaps"], [dict(left_path=x, right_path=y, kind="file_directory")
+                                                         for x, y in zip(names1, names2)])
+            identical = self.run_audit("--compare-zips", b, b)
+            self.assertEqual(identical.returncode, 0, identical.stderr)
+            self.assertEqual(json.loads(identical.stdout)["identical"], 1)
+            self.assertEqual(set(Path(tmp).iterdir()), {a, b})
+
     def test_compare_zips_rejects_metadata_or_payload_errors(self):
         with tempfile.TemporaryDirectory() as tmp:
             a, b = [Path(tmp) / name for name in ("base.zip", "overlay.zip")]
