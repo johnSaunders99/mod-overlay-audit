@@ -367,6 +367,36 @@ class OverlayCLI(unittest.TestCase):
             self.assertEqual(json.loads(identical.stdout)["identical"], 1)
             self.assertEqual(set(Path(tmp).iterdir()), {a, b})
 
+    def test_compare_zips_unique_lists_are_opt_in_and_do_not_fail_a_clean_comparison(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            a, b = [Path(tmp) / name for name in ("left.zip", "right.zip")]
+            with zipfile.ZipFile(a, "w") as archive:
+                archive.writestr("UI/Shared.ini", b"same")
+                archive.writestr("old/z.ini", b"old")
+                archive.writestr("old/a.ini", b"old")
+                archive.writestr("left-empty/", b"")
+            with zipfile.ZipFile(b, "w") as archive:
+                archive.writestr("ui/shared.ini", b"same")
+                archive.writestr("new/q.ini", b"new")
+            original = self.run_audit("--compare-zips", a, b)
+            self.assertEqual(original.returncode, 0, original.stderr)
+            self.assertNotIn("left_only", json.loads(original.stdout))
+            self.assertNotIn("right_only", json.loads(original.stdout))
+            for first, second, expected_left, expected_right in (
+                (a, b, ["old/a.ini", "old/z.ini"], ["new/q.ini"]),
+                (b, a, ["new/q.ini"], ["old/a.ini", "old/z.ini"]),
+                (b, b, [], []),
+            ):
+                with self.subTest(first=first.name, second=second.name):
+                    result = self.run_audit("--compare-zips", first, second, "--show-unique")
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    report = json.loads(result.stdout)
+                    self.assertEqual((report["conflicts"], report["identical"]), (0, 1 if first != second else 2))
+                    self.assertEqual(report["left_only"], expected_left)
+                    self.assertEqual(report["right_only"], expected_right)
+            self.assertEqual(self.run_audit("--zip", a, "--show-unique").returncode, 2)
+            self.assertEqual(set(Path(tmp).iterdir()), {a, b})
+
     def test_compare_zips_rejects_metadata_or_payload_errors(self):
         with tempfile.TemporaryDirectory() as tmp:
             a, b = [Path(tmp) / name for name in ("base.zip", "overlay.zip")]

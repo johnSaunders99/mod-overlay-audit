@@ -1,5 +1,6 @@
 using System.IO.Compression;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace ModOverlayAudit;
 
@@ -7,13 +8,17 @@ internal record ZipOverlap(string LeftPath, string RightPath, string Kind);
 internal record ZipComparison(string LeftArchive, string RightArchive, List<ZipOverlap> Overlaps) {
     public int Identical => Overlaps.Count(x => x.Kind == "identical");
     public int Conflicts => Overlaps.Count - Identical;
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string[]? LeftOnly { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string[]? RightOnly { get; init; }
 }
 
 internal static class ZipCompare {
     private static readonly StringComparer Paths = StringComparer.OrdinalIgnoreCase;
     private static readonly uint[] CrcTable = BuildCrcTable();
 
-    internal static ZipComparison Run(string before, string after, long maxBytes) {
+    internal static ZipComparison Run(string before, string after, long maxBytes, bool showUnique = false) {
         using var a = ZipFile.OpenRead(before);
         using var b = ZipFile.OpenRead(after);
         var earlier = CheckMetadata(a, before, "first", maxBytes);
@@ -36,8 +41,16 @@ internal static class ZipCompare {
             }
             hits.Add(new ZipOverlap(first.Path, second.Path, same ? "identical" : "overwrite"));
         }
-        return new ZipComparison(before, after, hits);
+        return new ZipComparison(before, after, hits) {
+            LeftOnly = showUnique ? UniqueFiles(earlier, later) : null,
+            RightOnly = showUnique ? UniqueFiles(later, earlier) : null,
+        };
     }
+
+    private static string[] UniqueFiles(IReadOnlyDictionary<string, ZipMember> from,
+        IReadOnlyDictionary<string, ZipMember> other) =>
+        from.Values.Where(member => member.File is not null && !other.ContainsKey(member.Path))
+            .Select(member => member.Path).OrderBy(path => path, Paths).ToArray();
 
     private static IReadOnlyDictionary<string, ZipMember> CheckMetadata(
         ZipArchive archive, string path, string side, long maximum) {

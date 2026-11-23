@@ -82,5 +82,14 @@ python examples/zip_compare_demo.py
 
 比較模式退出 0 表示共同路徑沒有衝突（也可能沒有共同路徑）；1 表示至少一筆 `overwrite` 或 `file_directory`；2 表示目錄、大小或讀出的成員資料無法驗證。沒有配對到另一個檔案的成員不讀 payload；只想看單份 ZIP 的目錄資訊時仍用 `--zip`。
 
+### 同時列出單側資源
+
+```sh
+dotnet run --project ModOverlayAudit.csproj -- --json --compare-zips base.zip overlay.zip --show-unique
+python examples/zip_compare_demo.py --show-unique
+```
+
+`--show-unique` 額外回報 `left_only` 和 `right_only`：只存在左邊（第一份 ZIP）或右邊（第二份 ZIP）的檔案，依 Windows 大小寫不敏感的路徑比對。清單不含目錄，也不把同路徑的檔案／目錄碰撞列為單側檔案。它只表示另一份 ZIP 沒有該路徑，不代表可以安裝；例如右側獨有的 `Menu/item.ini` 仍可能位於碰撞的父路徑下。這些檔案只查目錄資料，不讀內容；單側清單不影響退出碼，未指定時不新增 JSON 欄位。
+
 ## 接下來
-增加可選的單側資源清單，以只在前一版存在的檔案、只在新版存在的檔案驗證分類；清單不改變既有衝突退出碼。
+讓 CI 可明確要求兩份 ZIP 的資源路徑集合相同；以無覆蓋但有新增／刪除的 ZIP 驗證，並保留未啟用時的衝突退出碼。
