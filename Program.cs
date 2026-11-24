@@ -1,7 +1,7 @@
 using System.Text.Json;
 using ModOverlayAudit;
 
-const string usage = "Usage: mod-overlay-audit [--json] [--expect-overwrites FILE | --compare-order FILE] MOD [MORE_MODS...] (normal scan requires 2+ mods)\nZIP metadata: mod-overlay-audit [--json] --zip ARCHIVE [--max-unpacked-mib N]\nZIP contents: mod-overlay-audit [--json] --compare-zips FIRST SECOND [--max-unpacked-mib N] [--show-unique]";
+const string usage = "Usage: mod-overlay-audit [--json] [--expect-overwrites FILE | --compare-order FILE] MOD [MORE_MODS...] (normal scan requires 2+ mods)\nZIP metadata: mod-overlay-audit [--json] --zip ARCHIVE [--max-unpacked-mib N]\nZIP contents: mod-overlay-audit [--json] --compare-zips FIRST SECOND [--max-unpacked-mib N] [--show-unique] [--require-same-files]";
 if (args is ["--help"]) { Console.WriteLine(usage); return 0; }
 try {
     var json = false;
@@ -10,12 +10,14 @@ try {
     string? zip = null;
     bool compareZips = false;
     bool showUnique = false;
+    bool requireSameFiles = false;
     long? maxUnpackedMiB = null;
     var roots = new List<string>();
     for (var i = 0; i < args.Length; i++) {
         if (args[i] == "--json" && !json) json = true;
         else if (args[i] == "--compare-zips" && !compareZips) compareZips = true;
         else if (args[i] == "--show-unique" && !showUnique) showUnique = true;
+        else if (args[i] == "--require-same-files" && !requireSameFiles) requireSameFiles = true;
         else if (args[i] == "--zip" && zip is null && i + 1 < args.Length &&
                 !args[i + 1].StartsWith("--", StringComparison.Ordinal)) zip = args[++i];
         else if (args[i] == "--max-unpacked-mib" && maxUnpackedMiB is null && i + 1 < args.Length) {
@@ -31,10 +33,14 @@ try {
         else roots.Add(args[i]);
     }
     if (showUnique && !compareZips) throw new ArgumentException("--show-unique requires --compare-zips");
+    if (requireSameFiles && !compareZips) throw new ArgumentException("--require-same-files requires --compare-zips");
     if (compareZips) {
         if (roots.Count != 2 || zip is not null || manifest is not null || baselineOrder is not null)
             throw new ArgumentException(usage);
-        var comparison = ZipCompare.Run(roots[0], roots[1], (maxUnpackedMiB ?? 512) * 1024 * 1024, showUnique);
+        var comparison = ZipCompare.Run(roots[0], roots[1], (maxUnpackedMiB ?? 512) * 1024 * 1024,
+                                        showUnique || requireSameFiles);
+        var failsFileSet = requireSameFiles && (comparison.LeftOnly is { Length: > 0 } ||
+                                               comparison.RightOnly is { Length: > 0 });
         if (json) Console.WriteLine(JsonSerializer.Serialize(comparison, new JsonSerializerOptions {
             PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower, WriteIndented = true
         }));
@@ -49,8 +55,9 @@ try {
                 Console.WriteLine($"{leftOnly.Length} left only | {rightOnly.Length} right only");
             }
             Console.WriteLine($"{comparison.Conflicts} conflicts | {comparison.Identical} identical");
+            if (failsFileSet) Console.WriteLine("file path sets differ (--require-same-files)");
         }
-        return comparison.Conflicts == 0 ? 0 : 1;
+        return comparison.Conflicts == 0 && !failsFileSet ? 0 : 1;
     }
     if (zip is not null) {
         if (roots.Count != 0 || manifest is not null || baselineOrder is not null) throw new ArgumentException(usage);

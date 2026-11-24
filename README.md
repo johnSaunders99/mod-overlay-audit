@@ -91,5 +91,16 @@ python examples/zip_compare_demo.py --show-unique
 
 `--show-unique` 額外回報 `left_only` 和 `right_only`：只存在左邊（第一份 ZIP）或右邊（第二份 ZIP）的檔案，依 Windows 大小寫不敏感的路徑比對。清單不含目錄，也不把同路徑的檔案／目錄碰撞列為單側檔案。它只表示另一份 ZIP 沒有該路徑，不代表可以安裝；例如右側獨有的 `Menu/item.ini` 仍可能位於碰撞的父路徑下。這些檔案只查目錄資料，不讀內容；單側清單不影響退出碼，未指定時不新增 JSON 欄位。
 
+### 在 CI 攔住非預期的新增或刪除
+
+```sh
+python examples/zip_compare_demo.py --file-set-demo
+python examples/zip_compare_demo.py --file-set-demo --require-same-files
+```
+
+兩次都比較有相同內容的共同檔案，另有左側獨有的 `effects/old.ini` 和右側獨有的 `effects/new.ini`。第一個命令退出 0，第二個因檔案路徑集合不同退出 1；兩份報告的 `conflicts` 仍為 0，因為增刪不是覆蓋或型態碰撞。
+
+`--require-same-files` 只與 `--compare-zips` 搭配，自動包含 `left_only` 和 `right_only`。只比較檔案路徑，大小寫按 Windows 規則判定，空目錄不納入；覆蓋、檔案／目錄碰撞與無法驗證的錯誤沿用原退出碼。兩份 ZIP 保持唯讀。
+
 ## 接下來
-讓 CI 可明確要求兩份 ZIP 的資源路徑集合相同；以無覆蓋但有新增／刪除的 ZIP 驗證，並保留未啟用時的衝突退出碼。
+評估如何在 CI 明確允許已計畫的增刪；用一份只允許舊檔刪除的清單，驗證漏列的新增仍會被攔住。
