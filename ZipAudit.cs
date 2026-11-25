@@ -40,10 +40,7 @@ internal static class ZipAudit {
             string name = TargetPath(entry);
             bool directory = name.EndsWith('/');
             string relative = name.TrimEnd('/');
-            var parts = relative.Split('/');
-            bool unsafePath = name.StartsWith('/') || parts.Any(part => part.Length == 0 || part is "." or ".." ||
-                part.Any(c => c < 32 || "<>:\"|?*".Contains(c)) || part.EndsWith('.') || part.EndsWith(' ') || Device.IsMatch(part));
-            if (unsafePath) {
+            if (!IsSafeRelativePath(relative)) {
                 issues.Add(new ZipIssue(entry.FullName, "unsafe_path"));
                 continue;
             }
@@ -56,6 +53,11 @@ internal static class ZipAudit {
         if (total > maximum) issues.Add(new ZipIssue("(archive)", "unpacked_size_limit"));
         return (new ZipReport(path, archive.Entries.Count, total, maximum, issues), members);
     }
+
+    internal static bool IsSafeRelativePath(string path) =>
+        path.Split('/').All(part => part.Length != 0 && part is not ("." or "..") &&
+            !part.Any(c => c < 32 || "<>:\"|?*".Contains(c)) && !part.EndsWith('.') && !part.EndsWith(' ') &&
+            !Device.IsMatch(part));
 
     private static string TargetPath(ZipArchiveEntry entry) => entry.FullName.Replace('\\', '/');
 }

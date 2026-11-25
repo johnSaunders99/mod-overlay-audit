@@ -426,6 +426,67 @@ class OverlayCLI(unittest.TestCase):
             self.assertEqual(self.run_audit("--zip", a, "--require-same-files").returncode, 2)
             self.assertEqual(set(Path(tmp).iterdir()), {a, b, c})
 
+    def test_compare_zips_matches_expected_directional_file_changes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            a, b, policy = [Path(tmp) / name for name in ("base.zip", "current.zip", "changes.json")]
+            with zipfile.ZipFile(a, "w") as archive:
+                archive.writestr("shared.ini", b"same")
+                archive.writestr("effects/old.ini", b"old")
+            with zipfile.ZipFile(b, "w") as archive:
+                archive.writestr("SHARED.ini", b"same")
+                archive.writestr("effects/new.ini", b"new")
+            args = ("--compare-zips", a, b, "--expect-file-changes", policy)
+            originals = (a.read_bytes(), b.read_bytes())
+            policy.write_text(json.dumps({"removed": ["EFFECTS\\OLD.ini"], "added": []}), encoding="utf-8")
+            partial = self.run_audit(*args)
+            self.assertEqual(partial.returncode, 1, partial.stderr)
+            result = json.loads(partial.stdout)
+            self.assertEqual(result["conflicts"], 0)
+            self.assertEqual(result["file_changes"], {
+                "passed": False, "unexpected_added": ["effects/new.ini"], "unexpected_removed": [],
+                "missing_added": [], "missing_removed": [],
+            })
+            policy.write_text(json.dumps({"removed": ["effects/old.ini"], "added": ["EFFECTS/New.ini"]}),
+                              encoding="utf-8")
+            exact = self.run_audit(*args)
+            self.assertEqual(exact.returncode, 0, exact.stderr)
+            self.assertTrue(json.loads(exact.stdout)["file_changes"]["passed"])
+            same = self.run_audit("--compare-zips", a, a, "--expect-file-changes", policy)
+            self.assertEqual(same.returncode, 1, same.stderr)
+            self.assertEqual(json.loads(same.stdout)["file_changes"]["missing_removed"], ["effects/old.ini"])
+            self.assertEqual(json.loads(same.stdout)["file_changes"]["missing_added"], ["EFFECTS/New.ini"])
+            self.assertNotIn("file_changes", json.loads(self.run_audit("--compare-zips", a, b).stdout))
+            self.assertEqual((a.read_bytes(), b.read_bytes()), originals)
+            self.assertEqual(set(Path(tmp).iterdir()), {a, b, policy})
+            with zipfile.ZipFile(b, "w") as archive:
+                archive.writestr("shared.ini", b"changed")
+                archive.writestr("effects/new.ini", b"new")
+            conflict = self.run_audit(*args)
+            self.assertEqual(conflict.returncode, 1, conflict.stderr)
+            self.assertTrue(json.loads(conflict.stdout)["file_changes"]["passed"])
+            self.assertEqual(json.loads(conflict.stdout)["conflicts"], 1)
+
+    def test_compare_zips_expected_changes_rejects_invalid_manifest_or_mode(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            a, policy = [Path(tmp) / name for name in ("base.zip", "changes.json")]
+            with zipfile.ZipFile(a, "w") as archive:
+                archive.writestr("shared.ini", b"same")
+            args = ("--compare-zips", a, a, "--expect-file-changes", policy)
+            for contents in (
+                '{"added":[]}', '{"added":[],"added":[],"removed":[]}',
+                '{"added":["../x"],"removed":[]}', '{"added":["AUX.ini"],"removed":[]}',
+                '{"added":["dir/"],"removed":[]}', '{"added":["a","A"],"removed":[]}',
+                '{"added":["x"],"removed":["X"]}',
+            ):
+                with self.subTest(contents=contents):
+                    policy.write_text(contents, encoding="utf-8")
+                    run = self.run_audit(*args)
+                    self.assertEqual(run.returncode, 2, run.stderr)
+                    self.assertEqual(run.stdout, "")
+            policy.write_text('{"added":[],"removed":[]}', encoding="utf-8")
+            self.assertEqual(self.run_audit(*args, "--require-same-files").returncode, 2)
+            self.assertEqual(self.run_audit("--zip", a, "--expect-file-changes", policy).returncode, 2)
+
     def test_compare_zips_rejects_metadata_or_payload_errors(self):
         with tempfile.TemporaryDirectory() as tmp:
             a, b = [Path(tmp) / name for name in ("base.zip", "overlay.zip")]

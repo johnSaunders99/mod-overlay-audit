@@ -10,6 +10,7 @@ parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--show-unique", action="store_true")
 parser.add_argument("--file-set-demo", action="store_true", help="use only additions/removals, with no overlaps in conflict")
 parser.add_argument("--require-same-files", action="store_true", help="fail if either archive has unique file paths")
+parser.add_argument("--expect-file-changes", type=Path, help="validate a JSON manifest of removed and added paths")
 options = parser.parse_args()
 work = ROOT / "work"
 work.mkdir(exist_ok=True)
@@ -29,6 +30,8 @@ with tempfile.TemporaryDirectory(dir=work) as tmp:
         extra.append("--show-unique")
     if options.require_same_files:
         extra.append("--require-same-files")
+    if options.expect_file_changes is not None:
+        extra.extend(("--expect-file-changes", str(options.expect_file_changes.resolve())))
     result = subprocess.run(["dotnet", "run", "--project", str(ROOT / "ModOverlayAudit.csproj"),
                              "--", "--json", "--compare-zips", str(left), str(right), *extra], cwd=ROOT)
     raise SystemExit(result.returncode)

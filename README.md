@@ -102,5 +102,16 @@ python examples/zip_compare_demo.py --file-set-demo --require-same-files
 
 `--require-same-files` 只與 `--compare-zips` 搭配，自動包含 `left_only` 和 `right_only`。只比較檔案路徑，大小寫按 Windows 規則判定，空目錄不納入；覆蓋、檔案／目錄碰撞與無法驗證的錯誤沿用原退出碼。兩份 ZIP 保持唯讀。
 
+### 讓 CI 允許已計畫的版本增刪
+
+```sh
+python examples/zip_compare_demo.py --file-set-demo --expect-file-changes examples/zip-expected-removal.json
+python examples/zip_compare_demo.py --file-set-demo --expect-file-changes examples/zip-expected-changes.json
+```
+
+`--expect-file-changes FILE` 需搭配 `--compare-zips`，不可與 `--require-same-files` 同用。JSON 必須恰有 `added` 和 `removed` 兩個字串陣列：右側獨有是新增，左側獨有是刪除。採合適的 Windows 相對檔案路徑，不區分大小寫，接受斜線或反斜線，不接受 glob、目錄及重複規則。
+
+此模式要求清單與實際差異**完全一致**。第一個命令只列出舊檔刪除，仍因未列入的新增退出 1；第二個命令列齊兩項差異，退出 0。JSON 的 `file_changes` 分開回報非預期的差異與未發生的預期變動；清單吻合不代表內容衝突已解決，原有衝突仍會讓比較退出 1。
+
 ## 接下來
-評估如何在 CI 明確允許已計畫的增刪；用一份只允許舊檔刪除的清單，驗證漏列的新增仍會被攔住。
+讓 ZIP 比較能獨立記錄已審核的內容覆蓋；驗證允許指定同名檔案更新，但仍攔住未列出的覆蓋與檔案／目錄碰撞。

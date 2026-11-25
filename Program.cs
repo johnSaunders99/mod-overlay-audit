@@ -1,7 +1,7 @@
 using System.Text.Json;
 using ModOverlayAudit;
 
-const string usage = "Usage: mod-overlay-audit [--json] [--expect-overwrites FILE | --compare-order FILE] MOD [MORE_MODS...] (normal scan requires 2+ mods)\nZIP metadata: mod-overlay-audit [--json] --zip ARCHIVE [--max-unpacked-mib N]\nZIP contents: mod-overlay-audit [--json] --compare-zips FIRST SECOND [--max-unpacked-mib N] [--show-unique] [--require-same-files]";
+const string usage = "Usage: mod-overlay-audit [--json] [--expect-overwrites FILE | --compare-order FILE] MOD [MORE_MODS...] (normal scan requires 2+ mods)\nZIP metadata: mod-overlay-audit [--json] --zip ARCHIVE [--max-unpacked-mib N]\nZIP contents: mod-overlay-audit [--json] --compare-zips FIRST SECOND [--max-unpacked-mib N] [--show-unique] [--require-same-files | --expect-file-changes FILE]";
 if (args is ["--help"]) { Console.WriteLine(usage); return 0; }
 try {
     var json = false;
@@ -11,6 +11,7 @@ try {
     bool compareZips = false;
     bool showUnique = false;
     bool requireSameFiles = false;
+    string? fileChanges = null;
     long? maxUnpackedMiB = null;
     var roots = new List<string>();
     for (var i = 0; i < args.Length; i++) {
@@ -18,6 +19,8 @@ try {
         else if (args[i] == "--compare-zips" && !compareZips) compareZips = true;
         else if (args[i] == "--show-unique" && !showUnique) showUnique = true;
         else if (args[i] == "--require-same-files" && !requireSameFiles) requireSameFiles = true;
+        else if (args[i] == "--expect-file-changes" && fileChanges is null && i + 1 < args.Length &&
+                !args[i + 1].StartsWith("--", StringComparison.Ordinal)) fileChanges = args[++i];
         else if (args[i] == "--zip" && zip is null && i + 1 < args.Length &&
                 !args[i + 1].StartsWith("--", StringComparison.Ordinal)) zip = args[++i];
         else if (args[i] == "--max-unpacked-mib" && maxUnpackedMiB is null && i + 1 < args.Length) {
@@ -34,11 +37,17 @@ try {
     }
     if (showUnique && !compareZips) throw new ArgumentException("--show-unique requires --compare-zips");
     if (requireSameFiles && !compareZips) throw new ArgumentException("--require-same-files requires --compare-zips");
+    if (fileChanges is not null && (!compareZips || requireSameFiles))
+        throw new ArgumentException("--expect-file-changes requires --compare-zips without --require-same-files");
     if (compareZips) {
         if (roots.Count != 2 || zip is not null || manifest is not null || baselineOrder is not null)
             throw new ArgumentException(usage);
         var comparison = ZipCompare.Run(roots[0], roots[1], (maxUnpackedMiB ?? 512) * 1024 * 1024,
-                                        showUnique || requireSameFiles);
+                                        showUnique || requireSameFiles || fileChanges is not null);
+        if (fileChanges is not null)
+            comparison = comparison with {
+                FileChanges = ZipFileChanges.Check(fileChanges, comparison.RightOnly!, comparison.LeftOnly!)
+            };
         var failsFileSet = requireSameFiles && (comparison.LeftOnly is { Length: > 0 } ||
                                                comparison.RightOnly is { Length: > 0 });
         if (json) Console.WriteLine(JsonSerializer.Serialize(comparison, new JsonSerializerOptions {
@@ -56,8 +65,18 @@ try {
             }
             Console.WriteLine($"{comparison.Conflicts} conflicts | {comparison.Identical} identical");
             if (failsFileSet) Console.WriteLine("file path sets differ (--require-same-files)");
+            if (comparison.FileChanges is { } changes) {
+                void ShowPaths(string kind, string[] paths) {
+                    foreach (var path in paths) Console.WriteLine($"{kind,-20} {JsonSerializer.Serialize(path)}");
+                }
+                ShowPaths("unexpected_added", changes.UnexpectedAdded);
+                ShowPaths("unexpected_removed", changes.UnexpectedRemoved);
+                ShowPaths("missing_added", changes.MissingAdded);
+                ShowPaths("missing_removed", changes.MissingRemoved);
+                Console.WriteLine(changes.Passed ? "file changes match manifest" : "file changes differ from manifest");
+            }
         }
-        return comparison.Conflicts == 0 && !failsFileSet ? 0 : 1;
+        return comparison.Conflicts == 0 && !failsFileSet && comparison.FileChanges?.Passed != false ? 0 : 1;
     }
     if (zip is not null) {
         if (roots.Count != 0 || manifest is not null || baselineOrder is not null) throw new ArgumentException(usage);
