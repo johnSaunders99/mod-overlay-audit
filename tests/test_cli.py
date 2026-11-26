@@ -466,6 +466,67 @@ class OverlayCLI(unittest.TestCase):
             self.assertTrue(json.loads(conflict.stdout)["file_changes"]["passed"])
             self.assertEqual(json.loads(conflict.stdout)["conflicts"], 1)
 
+    def test_compare_zips_overwrite_policy_rejects_unlisted_unused_and_type_conflicts(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            a, b, policy, additions = [Path(tmp) / name for name in ("base.zip", "current.zip", "overwrite.json", "changes.json")]
+            with zipfile.ZipFile(a, "w") as archive:
+                archive.writestr("effects/palette.ini", b"old")
+                archive.writestr("effects/unchanged.ini", b"same")
+            with zipfile.ZipFile(b, "w") as archive:
+                archive.writestr("EFFECTS/PALETTE.ini", b"new")
+                archive.writestr("effects/unchanged.ini", b"same")
+                archive.writestr("new.ini", b"new file")
+            original = (a.read_bytes(), b.read_bytes())
+            default = self.run_audit("--compare-zips", a, b)
+            self.assertEqual(default.returncode, 1, default.stderr)
+            self.assertNotIn("overwrite_policy", json.loads(default.stdout))
+            args = ("--compare-zips", a, b, "--expect-zip-overwrites", policy)
+            policy.write_text(json.dumps(["Effects\\palette.ini"]), encoding="utf-8")
+            r = self.run_audit(*args)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            report = json.loads(r.stdout)
+            self.assertEqual(report["conflicts"], 1)
+            expected = ["effects/palette.ini"]
+            self.assertEqual(report["overwrite_policy"], {
+                "expected": expected, "unexpected": [], "unused": [], "passed": True
+            })
+            additions.write_text('{"added":[],"removed":[]}', encoding="utf-8")
+            blocked = self.run_audit(*args, "--expect-file-changes", additions)
+            self.assertEqual(blocked.returncode, 1, blocked.stderr)
+            self.assertEqual(json.loads(blocked.stdout)["file_changes"]["unexpected_added"], ["new.ini"])
+            policy.write_text('["effects/unchanged.ini"]', encoding="utf-8")
+            r = self.run_audit(*args)
+            self.assertEqual(r.returncode, 1, r.stderr)
+            self.assertEqual(json.loads(r.stdout)["overwrite_policy"], {
+                "expected": [], "unexpected": expected, "unused": ["effects/unchanged.ini"], "passed": False
+            })
+            self.assertEqual((a.read_bytes(), b.read_bytes()), original)
+            self.assertEqual(set(Path(tmp).iterdir()), {a, b, policy, additions})
+            with zipfile.ZipFile(a, "a") as archive:
+                archive.writestr("menu", b"file")
+            with zipfile.ZipFile(b, "a") as archive:
+                archive.writestr("menu/child.ini", b"directory")
+            policy.write_text('["effects/palette.ini"]', encoding="utf-8")
+            r = self.run_audit(*args)
+            self.assertEqual(r.returncode, 1, r.stderr)
+            report = json.loads(r.stdout)
+            self.assertTrue(report["overwrite_policy"]["passed"])
+            self.assertIn("file_directory", [x["kind"] for x in report["overlaps"]])
+
+    def test_compare_zips_overwrite_policy_requires_exact_relative_paths(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            a, policy = [Path(tmp) / name for name in ("archive.zip", "overwrite.json")]
+            with zipfile.ZipFile(a, "w") as archive:
+                archive.writestr("s.ini", b"same")
+            for invalid in ('{}', '[23]', '["*.ini"]', '["../s.ini"]', '["s.ini","S.INI"]'):
+                with self.subTest(invalid=invalid):
+                    policy.write_text(invalid, encoding="utf-8")
+                    r = self.run_audit("--compare-zips", a, a, "--expect-zip-overwrites", policy)
+                    self.assertEqual(r.returncode, 2, r.stderr)
+                    self.assertEqual(r.stdout, "")
+            policy.write_text('[]', encoding="utf-8")
+            self.assertEqual(self.run_audit("--zip", a, "--expect-zip-overwrites", policy).returncode, 2)
+
     def test_compare_zips_expected_changes_rejects_invalid_manifest_or_mode(self):
         with tempfile.TemporaryDirectory() as tmp:
             a, policy = [Path(tmp) / name for name in ("base.zip", "changes.json")]

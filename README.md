@@ -113,5 +113,16 @@ python examples/zip_compare_demo.py --file-set-demo --expect-file-changes exampl
 
 此模式要求清單與實際差異**完全一致**。第一個命令只列出舊檔刪除，仍因未列入的新增退出 1；第二個命令列齊兩項差異，退出 0。JSON 的 `file_changes` 分開回報非預期的差異與未發生的預期變動；清單吻合不代表內容衝突已解決，原有衝突仍會讓比較退出 1。
 
+### 只放行清單中的 ZIP 內容覆蓋
+
+```sh
+python examples/zip_compare_demo.py --overwrite-demo --expect-zip-overwrites examples/zip-expected-overwrites.json
+python examples/zip_compare_demo.py --expect-zip-overwrites examples/zip-expected-overwrites.json
+```
+
+`--expect-zip-overwrites FILE` 限 `--compare-zips` 使用；清單是 Windows 相對檔案路徑的 JSON 字串陣列，不接受萬用字元或重複項目。每個列出的路徑都必須實際發生內容覆蓋，且不允許任何漏列的覆蓋。這是路徑核准，不鎖定某份檔案內容；報告仍保留原始 `overlaps` 和 `conflicts`，另列 `overwrite_policy`。
+
+第一個範例只有獲准的 palette.ini 變更，退出 0；第二個仍多一項檔案／目錄碰撞，因此退出 1。其他檢查（例如搭配的增刪清單、ZIP 內容無法驗證）不受核准影響，兩個 ZIP 均保持唯讀。
+
 ## 接下來
-讓 ZIP 比較能獨立記錄已審核的內容覆蓋；驗證允許指定同名檔案更新，但仍攔住未列出的覆蓋與檔案／目錄碰撞。
+評估在已核准的覆蓋路徑上附帶預期內容摘要；驗證同一路徑換成未審核的內容仍會被攔住。

@@ -14,6 +14,8 @@ internal record ZipComparison(string LeftArchive, string RightArchive, List<ZipO
     public string[]? RightOnly { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public ZipFileChangeResult? FileChanges { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public ZipOverwritePolicy? OverwritePolicy { get; init; }
 }
 
 internal static class ZipCompare {
