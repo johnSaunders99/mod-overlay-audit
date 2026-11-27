@@ -47,15 +47,12 @@ try {
     if (compareZips) {
         if (roots.Count != 2 || zip is not null || manifest is not null || baselineOrder is not null)
             throw new ArgumentException(usage);
+        var overwriteRules = zipOverwrites is null ? null : ZipOverwriteRules.Load(zipOverwrites);
         var comparison = ZipCompare.Run(roots[0], roots[1], (maxUnpackedMiB ?? 512) * 1024 * 1024,
-                                        showUnique || requireSameFiles || fileChanges is not null);
+                                        showUnique || requireSameFiles || fileChanges is not null, overwriteRules);
         if (fileChanges is not null)
             comparison = comparison with {
                 FileChanges = ZipFileChanges.Check(fileChanges, comparison.RightOnly!, comparison.LeftOnly!)
-            };
-        if (zipOverwrites is not null)
-            comparison = comparison with {
-                OverwritePolicy = ZipOverwritePolicy.Check(zipOverwrites, comparison.Overlaps)
             };
         var failsOverlaps = comparison.OverwritePolicy is { } policy
             ? !policy.Passed || comparison.Overlaps.Any(hit => hit.Kind is not ("identical" or "overwrite"))
@@ -91,6 +88,8 @@ try {
                 ShowPaths("expected_overwrite", overwrites.Expected);
                 ShowPaths("unexpected_overwrite", overwrites.Unexpected);
                 ShowPaths("unused_overwrite", overwrites.Unused);
+                if (overwrites.DigestMismatches is { } mismatches)
+                    ShowPaths("digest_mismatch", mismatches);
             }
         }
         return !failsOverlaps && !failsFileSet && comparison.FileChanges?.Passed != false ? 0 : 1;

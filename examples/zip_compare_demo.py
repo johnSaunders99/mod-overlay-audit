@@ -14,12 +14,14 @@ mode.add_argument("--overwrite-demo", action="store_true", help="use a content o
 parser.add_argument("--require-same-files", action="store_true", help="fail if either archive has unique file paths")
 parser.add_argument("--expect-file-changes", type=Path, help="validate a JSON manifest of removed and added paths")
 parser.add_argument("--expect-zip-overwrites", type=Path, help="validate a JSON list of content-overwrite paths")
+parser.add_argument("--overlay-palette", choices=("gold", "copper"), default="gold", help="change the synthetic overlay bytes")
 options = parser.parse_args()
 work = ROOT / "work"
 work.mkdir(exist_ok=True)
 with tempfile.TemporaryDirectory(dir=work) as tmp:
     left, right = (Path(tmp) / name for name in ("base.zip", "overlay.zip"))
-    for file, palette, menu in ((left, b"color=blue", "menu"), (right, b"color=gold", "Menu/item.ini")):
+    layers = ((left, b"color=blue", "menu"), (right, f"color={options.overlay_palette}".encode(), "Menu/item.ini"))
+    for file, palette, menu in layers:
         with zipfile.ZipFile(file, "w", compression=zipfile.ZIP_DEFLATED) as archive:
             archive.writestr("effects/palette.ini", b"color=blue" if options.file_set_demo else palette)
             archive.writestr("ui/layout.ini", b"spacing=4")

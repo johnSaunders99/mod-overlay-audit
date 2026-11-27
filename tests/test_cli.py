@@ -1,3 +1,4 @@
+import hashlib
 import json
 import os
 import struct
@@ -513,12 +514,52 @@ class OverlayCLI(unittest.TestCase):
             self.assertTrue(report["overwrite_policy"]["passed"])
             self.assertIn("file_directory", [x["kind"] for x in report["overlaps"]])
 
+    def test_compare_zips_pinned_overwrite_hashes_the_verified_right_payload(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            a, b, policy = [Path(tmp) / name for name in ("base.zip", "current.zip", "policy.json")]
+            approved = b"approved" * 10000
+            digest = hashlib.sha256(approved).hexdigest().upper()
+            policy.write_text(json.dumps({"EFFECTS\\Palette.ini": digest}), encoding="utf-8")
+            with zipfile.ZipFile(a, "w") as archive:
+                archive.writestr("effects/palette.ini", b"previous")
+            args = ("--compare-zips", a, b, "--expect-zip-overwrites", policy)
+            for payload, code in ((approved, 0), (approved[:-1] + b"X", 1)):
+                with self.subTest(code=code):
+                    with zipfile.ZipFile(b, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+                        archive.writestr("effects/PALETTE.ini", payload)
+                    original = (a.read_bytes(), b.read_bytes())
+                    result = self.run_audit(*args)
+                    self.assertEqual(result.returncode, code, result.stderr)
+                    report = json.loads(result.stdout)
+                    detail = report["overwrite_policy"]
+                    self.assertEqual(detail["passed"], code == 0)
+                    self.assertEqual(detail["expected"], ["effects/palette.ini"] if code == 0 else [])
+                    self.assertEqual(detail["digest_mismatches"], [] if code == 0 else ["effects/palette.ini"])
+                    self.assertEqual(detail["unused"], [])
+                    self.assertEqual(detail["unexpected"], [])
+                    self.assertEqual(report["conflicts"], 1)
+                    self.assertEqual((a.read_bytes(), b.read_bytes()), original)
+            self.assertEqual(set(Path(tmp).iterdir()), {a, b, policy})
+
+    def test_compare_zips_pinned_overwrite_rejects_malformed_and_duplicate_rules(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            a, policy = [Path(tmp) / name for name in ("base.zip", "policy.json")]
+            with zipfile.ZipFile(a, "w") as archive:
+                archive.writestr("a.ini", b"previous")
+            for rules in ({"a.ini": "0" * 63}, {"a.ini": "g" * 64}, {"a.ini": 1}, {"../a.ini": "0" * 64},
+                          {"a.ini": "0" * 64, "A.INI": "1" * 64}):
+                with self.subTest(rules=rules):
+                    policy.write_text(json.dumps(rules), encoding="utf-8")
+                    result = self.run_audit("--compare-zips", a, a, "--expect-zip-overwrites", policy)
+                    self.assertEqual(result.returncode, 2, result.stderr)
+                    self.assertEqual(result.stdout, "")
+
     def test_compare_zips_overwrite_policy_requires_exact_relative_paths(self):
         with tempfile.TemporaryDirectory() as tmp:
             a, policy = [Path(tmp) / name for name in ("archive.zip", "overwrite.json")]
             with zipfile.ZipFile(a, "w") as archive:
                 archive.writestr("s.ini", b"same")
-            for invalid in ('{}', '[23]', '["*.ini"]', '["../s.ini"]', '["s.ini","S.INI"]'):
+            for invalid in ('null', '[23]', '["*.ini"]', '["../s.ini"]', '["s.ini","S.INI"]'):
                 with self.subTest(invalid=invalid):
                     policy.write_text(invalid, encoding="utf-8")
                     r = self.run_audit("--compare-zips", a, a, "--expect-zip-overwrites", policy)

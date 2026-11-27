@@ -1,10 +1,13 @@
 using System.IO.Compression;
+using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
 namespace ModOverlayAudit;
 
-internal record ZipOverlap(string LeftPath, string RightPath, string Kind);
+internal record ZipOverlap(string LeftPath, string RightPath, string Kind) {
+    internal string? RightSha256 { get; init; }
+}
 internal record ZipComparison(string LeftArchive, string RightArchive, List<ZipOverlap> Overlaps) {
     public int Identical => Overlaps.Count(x => x.Kind == "identical");
     public int Conflicts => Overlaps.Count - Identical;
@@ -22,7 +25,8 @@ internal static class ZipCompare {
     private static readonly StringComparer Paths = StringComparer.OrdinalIgnoreCase;
     private static readonly uint[] CrcTable = BuildCrcTable();
 
-    internal static ZipComparison Run(string before, string after, long maxBytes, bool showUnique = false) {
+    internal static ZipComparison Run(string before, string after, long maxBytes, bool showUnique = false,
+                                      ZipOverwriteRules? overwriteRules = null) {
         using var a = ZipFile.OpenRead(before);
         using var b = ZipFile.OpenRead(after);
         var earlier = CheckMetadata(a, before, "first", maxBytes);
@@ -38,16 +42,21 @@ internal static class ZipCompare {
                 continue;
             }
             bool same;
+            using var digest = overwriteRules?.NeedsDigest(first.Path) == true
+                ? IncrementalHash.CreateHash(HashAlgorithmName.SHA256) : null;
             try {
-                same = SameContent(first.File, second.File, leftBuffer, rightBuffer);
+                same = SameContent(first.File, second.File, leftBuffer, rightBuffer, digest);
             } catch (Exception e) when (e is IOException or InvalidDataException or NotSupportedException) {
                 throw new InvalidDataException($"cannot verify member {JsonSerializer.Serialize(first.Path)}: {e.Message}", e);
             }
-            hits.Add(new ZipOverlap(first.Path, second.Path, same ? "identical" : "overwrite"));
+            hits.Add(new ZipOverlap(first.Path, second.Path, same ? "identical" : "overwrite") {
+                RightSha256 = !same && digest is not null ? Convert.ToHexString(digest.GetHashAndReset()) : null
+            });
         }
         return new ZipComparison(before, after, hits) {
             LeftOnly = showUnique ? UniqueFiles(earlier, later) : null,
             RightOnly = showUnique ? UniqueFiles(later, earlier) : null,
+            OverwritePolicy = overwriteRules?.Check(hits),
         };
     }
 
@@ -66,7 +75,8 @@ internal static class ZipCompare {
         return members;
     }
 
-    private static bool SameContent(ZipArchiveEntry left, ZipArchiveEntry right, byte[] x, byte[] y) {
+    private static bool SameContent(ZipArchiveEntry left, ZipArchiveEntry right, byte[] x, byte[] y,
+                                    IncrementalHash? rightDigest) {
         using var a = left.Open();
         using var b = right.Open();
         long remainingLeft = left.Length, remainingRight = right.Length;
@@ -81,6 +91,7 @@ internal static class ZipCompare {
             remainingRight -= rightPart.Length;
             crcLeft = ExtendCrc(crcLeft, leftPart);
             crcRight = ExtendCrc(crcRight, rightPart);
+            rightDigest?.AppendData(rightPart);
             if (same && !leftPart.SequenceEqual(rightPart)) same = false;
         }
         if (a.ReadByte() != -1 || b.ReadByte() != -1)

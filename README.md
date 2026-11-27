@@ -120,9 +120,18 @@ python examples/zip_compare_demo.py --overwrite-demo --expect-zip-overwrites exa
 python examples/zip_compare_demo.py --expect-zip-overwrites examples/zip-expected-overwrites.json
 ```
 
-`--expect-zip-overwrites FILE` 限 `--compare-zips` 使用；清單是 Windows 相對檔案路徑的 JSON 字串陣列，不接受萬用字元或重複項目。每個列出的路徑都必須實際發生內容覆蓋，且不允許任何漏列的覆蓋。這是路徑核准，不鎖定某份檔案內容；報告仍保留原始 `overlaps` 和 `conflicts`，另列 `overwrite_policy`。
+`--expect-zip-overwrites FILE` 限 `--compare-zips` 使用；以 JSON 字串陣列列出 Windows 相對檔案路徑，不接受萬用字元或重複項目。每個列出的路徑都必須實際發生內容覆蓋，且不允許漏列的覆蓋。陣列只核准路徑，不鎖定內容；報告保留原始 `overlaps` 和 `conflicts`，另列 `overwrite_policy`。
 
 第一個範例只有獲准的 palette.ini 變更，退出 0；第二個仍多一項檔案／目錄碰撞，因此退出 1。其他檢查（例如搭配的增刪清單、ZIP 內容無法驗證）不受核准影響，兩個 ZIP 均保持唯讀。
 
+若要核准某一份內容，改用 JSON 物件，將每個路徑對應到**右側 ZIP 檔案解壓後的原始位元組**的 SHA-256（64 位十六進位）。比較時在原本的唯讀串流中一起計算，不將成員寫入磁碟。同一路徑換成不同內容，會列在 `overwrite_policy.digest_mismatches` 並退出 1；左側、增刪與檔案／目錄碰撞仍按各自規則處理。
+
+```sh
+python examples/zip_compare_demo.py --overwrite-demo --expect-zip-overwrites examples/zip-pinned-overwrites.json
+python examples/zip_compare_demo.py --overwrite-demo --overlay-palette copper --expect-zip-overwrites examples/zip-pinned-overwrites.json
+```
+
+兩次的覆蓋路徑相同。第一個範例使用清單核准的內容，退出 0；第二個更換內容但保留清單，因摘要不符退出 1。
+
 ## 接下來
-評估在已核准的覆蓋路徑上附帶預期內容摘要；驗證同一路徑換成未審核的內容仍會被攔住。
+評估唯讀列出指定 ZIP 成員的 SHA-256；用跨多個讀取區塊的成員比對獨立計算結果，不自動產生核准清單。
