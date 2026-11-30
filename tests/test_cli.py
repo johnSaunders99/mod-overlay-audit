@@ -589,6 +589,52 @@ class OverlayCLI(unittest.TestCase):
             self.assertEqual(self.run_audit(*args, "--require-same-files").returncode, 2)
             self.assertEqual(self.run_audit("--zip", a, "--expect-file-changes", policy).returncode, 2)
 
+    def test_zip_member_sha256_is_read_only_and_matches_independent_digest(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            file = Path(tmp) / "test.zip"
+            data = b"abc" * 40000
+            with zipfile.ZipFile(file, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+                archive.writestr("effects/palette.ini", data)
+                archive.writestr("empty.ini", b"")
+            original = file.read_bytes()
+            for requested, path, raw in (("EFFECTS\\PALETTE.INI", "effects/palette.ini", data),
+                                         ("empty.ini", "empty.ini", b"")):
+                with self.subTest(path=path):
+                    report = self.run_audit("--zip", file, "--zip-member-sha256", requested)
+                    self.assertEqual(report.returncode, 0, report.stderr)
+                    self.assertEqual(json.loads(report.stdout), {
+                        "archive": str(file), "member": path, "bytes": len(raw),
+                        "sha256": hashlib.sha256(raw).hexdigest(),
+                    })
+            self.assertEqual(set(Path(tmp).iterdir()), {file})
+            self.assertEqual(file.read_bytes(), original)
+            self.assertNotIn("sha256", json.loads(self.run_audit("--zip", file).stdout))
+
+    def test_zip_member_sha256_rejects_unverifiable_member_or_archive(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            file = Path(tmp) / "test.zip"
+            payload = b"synthetic payload"
+            with zipfile.ZipFile(file, "w") as archive:
+                archive.writestr("dir/a.ini", payload)
+            for member in ("dir", "missing.ini", "../dir/a.ini"):
+                with self.subTest(member=member):
+                    result = self.run_audit("--zip", file, "--zip-member-sha256", member)
+                    self.assertEqual(result.returncode, 2, result.stderr)
+                    self.assertEqual(result.stdout, "")
+            self.assertEqual(self.run_audit("--zip-member-sha256", "dir/a.ini").returncode, 2)
+            file.write_bytes(file.read_bytes().replace(payload, b"synthetic Payload"))
+            result = self.run_audit("--zip", file, "--zip-member-sha256", "dir/a.ini")
+            self.assertEqual(result.returncode, 2, result.stderr)
+            self.assertIn("CRC-32", result.stderr)
+            self.assertEqual(result.stdout, "")
+            with zipfile.ZipFile(file, "w") as archive:
+                archive.writestr("dir/a.ini", payload)
+                archive.writestr("../unsafe.ini", b"unsafe")
+            result = self.run_audit("--zip", file, "--zip-member-sha256", "dir/a.ini")
+            self.assertEqual(result.returncode, 2, result.stderr)
+            self.assertIn("unsafe_path", result.stderr)
+            self.assertEqual(result.stdout, "")
+
     def test_compare_zips_rejects_metadata_or_payload_errors(self):
         with tempfile.TemporaryDirectory() as tmp:
             a, b = [Path(tmp) / name for name in ("base.zip", "overlay.zip")]

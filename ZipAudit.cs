@@ -1,4 +1,5 @@
 using System.IO.Compression;
+using System.Text.Json;
 using System.Text.RegularExpressions;
 
 namespace ModOverlayAudit;
@@ -10,6 +11,7 @@ internal record ZipMember(string Path, ZipArchiveEntry? File) {
 internal record ZipReport(string Archive, int Entries, long DeclaredUnpackedBytes, long MaxUnpackedBytes, List<ZipIssue> Issues) {
     public bool Passed => Issues.Count == 0;
 }
+internal record ZipMemberDigest(string Archive, string Member, long Bytes, string Sha256);
 
 internal static class ZipAudit {
     private static readonly Regex Device = new("^(CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³])(?:\\.|$)",
@@ -18,6 +20,21 @@ internal static class ZipAudit {
     internal static ZipReport Scan(string path, long maximum) {
         using var archive = ZipFile.OpenRead(path);
         return Inspect(archive, path, maximum).Report;
+    }
+
+    internal static ZipMemberDigest DigestMember(string path, string requested, long maximum) {
+        string normalized = requested.Replace('\\', '/');
+        if (!IsSafeRelativePath(normalized))
+            throw new ArgumentException("member must be a safe relative Windows file path");
+        using var archive = ZipFile.OpenRead(path);
+        var (report, members) = Inspect(archive, path, maximum);
+        if (!report.Passed) {
+            var issue = report.Issues[0];
+            throw new InvalidDataException($"ZIP failed metadata checks: {issue.Kind} at {JsonSerializer.Serialize(issue.Path)}; inspect with --zip");
+        }
+        if (!members.TryGetValue(normalized, out var member) || member.File is null)
+            throw new ArgumentException($"ZIP file member not found: {JsonSerializer.Serialize(normalized)}");
+        return new ZipMemberDigest(path, member.Path, member.File.Length, ZipPayload.Sha256(member.File));
     }
 
     internal static (ZipReport Report, IReadOnlyDictionary<string, ZipMember> Members) Inspect(

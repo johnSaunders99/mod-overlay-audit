@@ -23,7 +23,6 @@ internal record ZipComparison(string LeftArchive, string RightArchive, List<ZipO
 
 internal static class ZipCompare {
     private static readonly StringComparer Paths = StringComparer.OrdinalIgnoreCase;
-    private static readonly uint[] CrcTable = BuildCrcTable();
 
     internal static ZipComparison Run(string before, string after, long maxBytes, bool showUnique = false,
                                       ZipOverwriteRules? overwriteRules = null) {
@@ -32,7 +31,7 @@ internal static class ZipCompare {
         var earlier = CheckMetadata(a, before, "first", maxBytes);
         var later = CheckMetadata(b, after, "second", maxBytes);
         var hits = new List<ZipOverlap>();
-        var leftBuffer = new byte[64 * 1024];
+        var leftBuffer = new byte[ZipPayload.ChunkSize];
         var rightBuffer = new byte[leftBuffer.Length];
         foreach (var first in earlier.Values.OrderBy(member => member.Path, Paths)) {
             if (!later.TryGetValue(first.Path, out var second)) continue;
@@ -89,32 +88,13 @@ internal static class ZipCompare {
             b.ReadExactly(rightPart);
             remainingLeft -= leftPart.Length;
             remainingRight -= rightPart.Length;
-            crcLeft = ExtendCrc(crcLeft, leftPart);
-            crcRight = ExtendCrc(crcRight, rightPart);
+            crcLeft = ZipPayload.ExtendCrc(crcLeft, leftPart);
+            crcRight = ZipPayload.ExtendCrc(crcRight, rightPart);
             rightDigest?.AppendData(rightPart);
             if (same && !leftPart.SequenceEqual(rightPart)) same = false;
         }
-        if (a.ReadByte() != -1 || b.ReadByte() != -1)
-            throw new InvalidDataException("payload exceeds declared size");
-        if (~crcLeft != left.Crc32 || ~crcRight != right.Crc32)
-            throw new InvalidDataException("payload CRC-32 does not match the ZIP directory");
+        ZipPayload.VerifyEnd(a, left, crcLeft);
+        ZipPayload.VerifyEnd(b, right, crcRight);
         return same;
-    }
-
-    // ZIP CRC-32 validates each payload against its metadata, never against the other layer.
-    private static uint ExtendCrc(uint crc, ReadOnlySpan<byte> bytes) {
-        foreach (byte value in bytes) crc = CrcTable[(crc ^ value) & 0xff] ^ (crc >> 8);
-        return crc;
-    }
-
-    private static uint[] BuildCrcTable() {
-        var table = new uint[256];
-        for (uint index = 0; index < table.Length; index++) {
-            uint word = index;
-            for (int bit = 0; bit < 8; bit++)
-                word = (word >> 1) ^ ((word & 1) == 1 ? 0xedb88320u : 0u);
-            table[index] = word;
-        }
-        return table;
     }
 }
