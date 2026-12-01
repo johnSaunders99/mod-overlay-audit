@@ -1,14 +1,14 @@
 using System.Text.Json;
 using ModOverlayAudit;
 
-const string usage = "Usage: mod-overlay-audit [--json] [--expect-overwrites FILE | --compare-order FILE] MOD [MORE_MODS...] (normal scan requires 2+ mods)\nZIP metadata: mod-overlay-audit [--json] --zip ARCHIVE [--max-unpacked-mib N] [--zip-member-sha256 PATH]\nZIP contents: mod-overlay-audit [--json] --compare-zips FIRST SECOND [--max-unpacked-mib N] [--show-unique] [--require-same-files | --expect-file-changes FILE] [--expect-zip-overwrites FILE]";
+const string usage = "Usage: mod-overlay-audit [--json] [--expect-overwrites FILE | --compare-order FILE] MOD [MORE_MODS...] (normal scan requires 2+ mods)\nZIP metadata: mod-overlay-audit [--json] --zip ARCHIVE [--max-unpacked-mib N] [--zip-member-sha256 PATH]...\nZIP contents: mod-overlay-audit [--json] --compare-zips FIRST SECOND [--max-unpacked-mib N] [--show-unique] [--require-same-files | --expect-file-changes FILE] [--expect-zip-overwrites FILE]";
 if (args is ["--help"]) { Console.WriteLine(usage); return 0; }
 try {
     var json = false;
     string? manifest = null;
     string? baselineOrder = null;
     string? zip = null;
-    string? zipMember = null;
+    var zipMembers = new List<string>();
     bool compareZips = false;
     bool showUnique = false;
     bool requireSameFiles = false;
@@ -27,8 +27,8 @@ try {
                 !args[i + 1].StartsWith("--", StringComparison.Ordinal)) zipOverwrites = args[++i];
         else if (args[i] == "--zip" && zip is null && i + 1 < args.Length &&
                 !args[i + 1].StartsWith("--", StringComparison.Ordinal)) zip = args[++i];
-        else if (args[i] == "--zip-member-sha256" && zipMember is null && i + 1 < args.Length &&
-                !args[i + 1].StartsWith("--", StringComparison.Ordinal)) zipMember = args[++i];
+        else if (args[i] == "--zip-member-sha256" && i + 1 < args.Length &&
+                !args[i + 1].StartsWith("--", StringComparison.Ordinal)) zipMembers.Add(args[++i]);
         else if (args[i] == "--max-unpacked-mib" && maxUnpackedMiB is null && i + 1 < args.Length) {
             if (!long.TryParse(args[++i], out long n) || n <= 0 || n > long.MaxValue / (1024 * 1024))
                 throw new ArgumentException("--max-unpacked-mib expects a positive integer within the supported byte range");
@@ -47,7 +47,7 @@ try {
         throw new ArgumentException("--expect-file-changes requires --compare-zips without --require-same-files");
     if (zipOverwrites is not null && !compareZips)
         throw new ArgumentException("--expect-zip-overwrites requires --compare-zips");
-    if (zipMember is not null && zip is null)
+    if (zipMembers.Count != 0 && zip is null)
         throw new ArgumentException("--zip-member-sha256 requires --zip");
     if (compareZips) {
         if (roots.Count != 2 || zip is not null || manifest is not null || baselineOrder is not null)
@@ -101,12 +101,18 @@ try {
     }
     if (zip is not null) {
         if (roots.Count != 0 || manifest is not null || baselineOrder is not null) throw new ArgumentException(usage);
-        if (zipMember is not null) {
-            var digest = ZipAudit.DigestMember(zip, zipMember, (maxUnpackedMiB ?? 512) * 1024 * 1024);
-            if (json) Console.WriteLine(JsonSerializer.Serialize(digest, new JsonSerializerOptions {
-                PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower, WriteIndented = true
-            }));
-            else Console.WriteLine($"{digest.Sha256}  {JsonSerializer.Serialize(digest.Member)} ({digest.Bytes} bytes)");
+        if (zipMembers.Count != 0) {
+            var digests = ZipAudit.DigestMembers(zip, zipMembers, (maxUnpackedMiB ?? 512) * 1024 * 1024);
+            if (json) {
+                var first = digests[0];
+                object response = digests.Count == 1
+                    ? new { Archive = zip, first.Member, first.Bytes, first.Sha256 }
+                    : new { Archive = zip, Members = digests };
+                Console.WriteLine(JsonSerializer.Serialize(response, new JsonSerializerOptions {
+                    PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower, WriteIndented = true
+                }));
+            } else foreach (var digest in digests)
+                Console.WriteLine($"{digest.Sha256}  {JsonSerializer.Serialize(digest.Member)} ({digest.Bytes} bytes)");
             return 0;
         }
         var audit = ZipAudit.Scan(zip, (maxUnpackedMiB ?? 512) * 1024 * 1024);

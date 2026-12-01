@@ -11,7 +11,7 @@ internal record ZipMember(string Path, ZipArchiveEntry? File) {
 internal record ZipReport(string Archive, int Entries, long DeclaredUnpackedBytes, long MaxUnpackedBytes, List<ZipIssue> Issues) {
     public bool Passed => Issues.Count == 0;
 }
-internal record ZipMemberDigest(string Archive, string Member, long Bytes, string Sha256);
+internal record ZipMemberDigest(string Member, long Bytes, string Sha256);
 
 internal static class ZipAudit {
     private static readonly Regex Device = new("^(CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³])(?:\\.|$)",
@@ -22,19 +22,29 @@ internal static class ZipAudit {
         return Inspect(archive, path, maximum).Report;
     }
 
-    internal static ZipMemberDigest DigestMember(string path, string requested, long maximum) {
-        string normalized = requested.Replace('\\', '/');
-        if (!IsSafeRelativePath(normalized))
-            throw new ArgumentException("member must be a safe relative Windows file path");
+    internal static IReadOnlyList<ZipMemberDigest> DigestMembers(string path, IReadOnlyList<string> requested, long maximum) {
+        var normalized = requested.Select(name => name.Replace('\\', '/')).ToArray();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (string name in normalized) {
+            if (!IsSafeRelativePath(name))
+                throw new ArgumentException("member must be a safe relative Windows file path");
+            if (!seen.Add(name))
+                throw new ArgumentException($"ZIP file member requested more than once: {JsonSerializer.Serialize(name)}");
+        }
         using var archive = ZipFile.OpenRead(path);
         var (report, members) = Inspect(archive, path, maximum);
         if (!report.Passed) {
             var issue = report.Issues[0];
             throw new InvalidDataException($"ZIP failed metadata checks: {issue.Kind} at {JsonSerializer.Serialize(issue.Path)}; inspect with --zip");
         }
-        if (!members.TryGetValue(normalized, out var member) || member.File is null)
-            throw new ArgumentException($"ZIP file member not found: {JsonSerializer.Serialize(normalized)}");
-        return new ZipMemberDigest(path, member.Path, member.File.Length, ZipPayload.Sha256(member.File));
+        var selected = new List<(string Path, ZipArchiveEntry Entry)>();
+        foreach (string name in normalized) {
+            if (!members.TryGetValue(name, out var member) || member.File is null)
+                throw new ArgumentException($"ZIP file member not found: {JsonSerializer.Serialize(name)}");
+            selected.Add((member.Path, member.File));
+        }
+        return selected.Select(member => new ZipMemberDigest(member.Path, member.Entry.Length,
+                                                            ZipPayload.Sha256(member.Entry))).ToArray();
     }
 
     internal static (ZipReport Report, IReadOnlyDictionary<string, ZipMember> Members) Inspect(

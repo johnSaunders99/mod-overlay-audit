@@ -610,6 +610,35 @@ class OverlayCLI(unittest.TestCase):
             self.assertEqual(file.read_bytes(), original)
             self.assertNotIn("sha256", json.loads(self.run_audit("--zip", file).stdout))
 
+    def test_zip_member_sha256_batch_preserves_order_and_never_prints_partial_results(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            file = Path(tmp) / "test.zip"
+            with zipfile.ZipFile(file, "w") as archive:
+                archive.writestr("dir/a.ini", b"first")
+                archive.writestr("dir/b.ini", b"last")
+            original = file.read_bytes()
+            args = ("--zip", file, "--zip-member-sha256", "DIR\\B.ini", "--zip-member-sha256", "dir/a.ini")
+            result = self.run_audit(*args)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(json.loads(result.stdout), {
+                "archive": str(file), "members": [
+                    {"member": path, "bytes": len(raw), "sha256": hashlib.sha256(raw).hexdigest()}
+                    for path, raw in (("dir/b.ini", b"last"), ("dir/a.ini", b"first"))
+                ]
+            })
+            for member in ("dir/missing.ini", "DIR\\A.INI"):
+                with self.subTest(member=member):
+                    blocked = self.run_audit(*args, "--zip-member-sha256", member)
+                    self.assertEqual(blocked.returncode, 2, blocked.stderr)
+                    self.assertEqual(blocked.stdout, "")
+            self.assertEqual(file.read_bytes(), original)
+            self.assertEqual(set(Path(tmp).iterdir()), {file})
+            file.write_bytes(original.replace(b"first", b"First"))
+            broken_later = self.run_audit(*args)
+            self.assertEqual(broken_later.returncode, 2, broken_later.stderr)
+            self.assertIn("CRC-32", broken_later.stderr)
+            self.assertEqual(broken_later.stdout, "")
+
     def test_zip_member_sha256_rejects_unverifiable_member_or_archive(self):
         with tempfile.TemporaryDirectory() as tmp:
             file = Path(tmp) / "test.zip"

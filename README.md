@@ -140,7 +140,13 @@ dotnet run --project ModOverlayAudit.csproj -- --json --zip overlay.zip --zip-me
 python examples/zip_digest_demo.py
 ```
 
-`--zip-member-sha256` 與 `--zip` 一起使用；只接受單一相對檔案路徑，沿用 Windows 路徑比對。先檢查整個 ZIP 的中繼資料，再串流讀取指定成員的解壓後位元組，完成長度與 CRC-32 校驗後才輸出摘要。不寫入 ZIP 或核准清單，也不將成員展開到磁碟。成員不存在、是目錄或無法驗證時退出 2，無摘要；未指定選項時，`--zip` 保持原本的中繼資料報告。
+`--zip-member-sha256` 與 `--zip` 一起使用；每次接受一個相對檔案路徑，沿用 Windows 路徑比對。先檢查整個 ZIP 的中繼資料，再串流讀取指定成員的解壓後位元組，完成長度與 CRC-32 校驗後才輸出摘要。不寫入 ZIP 或核准清單，也不將成員展開到磁碟。未指定選項時，`--zip` 保持原本的中繼資料報告。
+
+```sh
+python examples/zip_digest_demo.py --batch
+```
+
+重複指定 `--zip-member-sha256 PATH` 可在一次檢查中處理多個成員。JSON 在單一成員時保持原格式，多成員則以 `archive` 和 `members` 陣列回報，陣列順序跟命令列一致。只要有一個成員不存在、是目錄、重複指定或無法驗證，就退出 2，不輸出部分摘要。
 
 ## 接下來
-評估一次查詢多個指定成員；用兩個有效成員和一個缺失成員驗證成功結果與錯誤時不輸出部分清單。
+評估讓 CI 可核對明確給定的成員 SHA-256；用相同路徑、不同內容驗證不必手動比較也能攔下變更。
