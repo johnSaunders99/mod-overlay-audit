@@ -639,6 +639,42 @@ class OverlayCLI(unittest.TestCase):
             self.assertIn("CRC-32", broken_later.stderr)
             self.assertEqual(broken_later.stdout, "")
 
+    def test_zip_expected_member_digest_distinguishes_mismatch_from_unverifiable(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            file = Path(tmp) / "members.zip"
+            with zipfile.ZipFile(file, "w", compression=zipfile.ZIP_STORED) as archive:
+                archive.writestr("dir/a.ini", b"approved")
+                archive.writestr("dir/b.ini", b"changed")
+            original = file.read_bytes()
+            approved, changed = (hashlib.sha256(data).hexdigest() for data in (b"approved", b"changed"))
+            first = ("--expect-zip-member-sha256", "DIR\\A.ini", approved.upper())
+            second = ("--expect-zip-member-sha256", "dir/b.ini")
+            for expected, code in ((changed, 0), (approved, 1)):
+                with self.subTest(code=code):
+                    result = self.run_audit("--zip", file, *first, *second, expected)
+                    self.assertEqual(result.returncode, code, result.stderr)
+                    report = json.loads(result.stdout)
+                    self.assertEqual(report["passed"], code == 0)
+                    self.assertEqual([(row["member"], row["expected_sha256"], row["sha256"], row["matches"])
+                                      for row in report["members"]], [
+                        ("dir/a.ini", approved, approved, True), ("dir/b.ini", expected, changed, code == 0)
+                    ])
+            invalid = (
+                (*first, "--zip-member-sha256", "dir/a.ini"), (*first, *first), (*second, "z" * 64),
+                (*first, "--expect-zip-member-sha256", "missing.ini", approved),
+            )
+            for flags in invalid:
+                result = self.run_audit("--zip", file, *flags)
+                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assertEqual(result.stdout, "")
+            self.assertEqual(self.run_audit(*first).returncode, 2)
+            self.assertEqual(file.read_bytes(), original)
+            file.write_bytes(original.replace(b"changed", b"corrupt", 1))
+            failure = self.run_audit("--zip", file, *first, *second, changed)
+            self.assertEqual(failure.returncode, 2, failure.stderr)
+            self.assertEqual(failure.stdout, "")
+            self.assertIn("payload CRC-32", failure.stderr)
+
     def test_zip_member_sha256_rejects_unverifiable_member_or_archive(self):
         with tempfile.TemporaryDirectory() as tmp:
             file = Path(tmp) / "test.zip"

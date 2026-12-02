@@ -16,7 +16,9 @@ EXTRA = "icons/marker.txt"
 MARKER = b"synthetic"
 
 parser = argparse.ArgumentParser(description=__doc__)
-parser.add_argument("--batch", action="store_true", help="query two members and verify no output for a missing third")
+mode = parser.add_mutually_exclusive_group()
+mode.add_argument("--batch", action="store_true", help="query two members and verify no output for a missing third")
+mode.add_argument("--verify", action="store_true", help="verify an expected digest against the same path with two contents")
 options = parser.parse_args()
 
 with tempfile.TemporaryDirectory(dir=WORK) as tmp:
@@ -29,8 +31,27 @@ with tempfile.TemporaryDirectory(dir=WORK) as tmp:
     original = archive.read_bytes()
     subprocess.run(["dotnet", "build", "--nologo", "-o", str(output), str(ROOT / "ModOverlayAudit.csproj")],
                    cwd=ROOT, check=True)
-    command = ["dotnet", str(output / "mod-overlay-audit.dll"), "--json", "--zip", str(archive),
-               "--zip-member-sha256", "EFFECTS\\Palette.ini"]
+    command = ["dotnet", str(output / "mod-overlay-audit.dll"), "--json", "--zip", str(archive)]
+    if options.verify:
+        pin = hashlib.sha256(PAYLOAD).hexdigest()
+        args = ["--expect-zip-member-sha256", "EFFECTS\\Palette.ini", pin]
+        approved = subprocess.run([*command, *args], cwd=ROOT, check=True, capture_output=True, text=True)
+        approved_report = json.loads(approved.stdout)
+        assert approved_report["passed"] and approved_report["members"][0]["matches"]
+        changed = Path(tmp) / "changed.zip"
+        with zipfile.ZipFile(changed, "w", compression=zipfile.ZIP_DEFLATED) as zip_file:
+            zip_file.writestr(MEMBER, PAYLOAD + b"changed")
+        original_changed = changed.read_bytes()
+        blocked = subprocess.run([*command[:-1], str(changed), *args], cwd=ROOT, capture_output=True, text=True)
+        blocked_report = json.loads(blocked.stdout)
+        assert blocked.returncode == 1 and not blocked_report["passed"] and not blocked_report["members"][0]["matches"]
+        assert blocked_report["members"][0]["sha256"] == hashlib.sha256(PAYLOAD + b"changed").hexdigest()
+        assert archive.read_bytes() == original and changed.read_bytes() == original_changed
+        assert not (Path(tmp) / "effects").exists()
+        print(json.dumps({"approved_exit": approved.returncode, "changed_exit": blocked.returncode,
+                          "archive_unchanged": True, "changed_member": blocked_report["members"][0]["member"]}))
+        raise SystemExit(0)
+    command.extend(("--zip-member-sha256", "EFFECTS\\Palette.ini"))
     expected = [(MEMBER, PAYLOAD)]
     if options.batch:
         command.extend(("--zip-member-sha256", EXTRA))

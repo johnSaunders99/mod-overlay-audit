@@ -148,5 +148,13 @@ python examples/zip_digest_demo.py --batch
 
 重複指定 `--zip-member-sha256 PATH` 可在一次檢查中處理多個成員。JSON 在單一成員時保持原格式，多成員則以 `archive` 和 `members` 陣列回報，陣列順序跟命令列一致。只要有一個成員不存在、是目錄、重複指定或無法驗證，就退出 2，不輸出部分摘要。
 
+### 用已核准摘要擋下內容變更
+
+```sh
+python examples/zip_digest_demo.py --verify
+```
+
+用 `--zip ARCHIVE --expect-zip-member-sha256 PATH HEX` 對照事先核准的 SHA-256，HEX 為 64 位十六進位字元，不分大小寫。可重複指定多組，每組會回報 `expected_sha256`、實際 `sha256` 和 `matches`；全部符合退出 0，可驗證但內容不符退出 1。同一成員不能重複指定，且不能與 `--zip-member-sha256` 混用。成員缺失、ZIP 校驗失敗或參數錯誤退出 2，不輸出部分結果。檢查保持唯讀且不解壓落地。
+
 ## 接下來
-評估讓 CI 可核對明確給定的成員 SHA-256；用相同路徑、不同內容驗證不必手動比較也能攔下變更。
+評估從既有的 JSON 摘要清單讀取核准值；用重複路徑和部分不符的清單驗證整批判定。
