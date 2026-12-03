@@ -19,6 +19,7 @@ parser = argparse.ArgumentParser(description=__doc__)
 mode = parser.add_mutually_exclusive_group()
 mode.add_argument("--batch", action="store_true", help="query two members and verify no output for a missing third")
 mode.add_argument("--verify", action="store_true", help="verify an expected digest against the same path with two contents")
+mode.add_argument("--manifest", action="store_true", help="reuse a batch query as an approved manifest")
 options = parser.parse_args()
 
 with tempfile.TemporaryDirectory(dir=WORK) as tmp:
@@ -26,12 +27,34 @@ with tempfile.TemporaryDirectory(dir=WORK) as tmp:
     output = Path(tmp) / "build"
     with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_DEFLATED) as zip_file:
         zip_file.writestr(MEMBER, PAYLOAD)
-        if options.batch:
+        if options.batch or options.manifest:
             zip_file.writestr(EXTRA, MARKER)
     original = archive.read_bytes()
     subprocess.run(["dotnet", "build", "--nologo", "-o", str(output), str(ROOT / "ModOverlayAudit.csproj")],
                    cwd=ROOT, check=True)
     command = ["dotnet", str(output / "mod-overlay-audit.dll"), "--json", "--zip", str(archive)]
+    if options.manifest:
+        queried = subprocess.run([*command, "--zip-member-sha256", MEMBER, "--zip-member-sha256", EXTRA],
+                                 cwd=ROOT, check=True, capture_output=True)
+        manifest = Path(tmp) / "approved.json"
+        manifest.write_bytes(queried.stdout)
+        verify = ["--expect-zip-digests", str(manifest)]
+        approved = subprocess.run([*command, *verify], cwd=ROOT, check=True, capture_output=True)
+        assert [row["matches"] for row in json.loads(approved.stdout)["members"]] == [True, True]
+        changed = Path(tmp) / "changed.zip"
+        with zipfile.ZipFile(changed, "w", compression=zipfile.ZIP_DEFLATED) as zip_file:
+            zip_file.writestr(MEMBER, PAYLOAD)
+            zip_file.writestr(EXTRA, MARKER + b"-changed")
+        original_changed = changed.read_bytes()
+        result = subprocess.run([*command[:-1], str(changed), *verify], cwd=ROOT, capture_output=True)
+        rows = json.loads(result.stdout)["members"]
+        assert result.returncode == 1 and [row["matches"] for row in rows] == [True, False]
+        assert (archive.read_bytes() == original and changed.read_bytes() == original_changed and
+                manifest.read_bytes() == queried.stdout)
+        assert not any((Path(tmp) / name).exists() for name in ("effects", "icons"))
+        print(json.dumps({"approved_exit": approved.returncode, "changed_exit": result.returncode,
+                          "matches": [row["matches"] for row in rows], "inputs_unchanged": True}))
+        raise SystemExit(0)
     if options.verify:
         pin = hashlib.sha256(PAYLOAD).hexdigest()
         args = ["--expect-zip-member-sha256", "EFFECTS\\Palette.ini", pin]

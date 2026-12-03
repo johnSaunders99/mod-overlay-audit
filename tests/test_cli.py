@@ -675,6 +675,52 @@ class OverlayCLI(unittest.TestCase):
             self.assertEqual(failure.stdout, "")
             self.assertIn("payload CRC-32", failure.stderr)
 
+    def test_zip_digest_manifest_reuses_query_output_and_rejects_ambiguous_rules(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            baseline, changed, manifest = (folder / name for name in ("baseline.zip", "changed.zip", "approved.json"))
+            for file, content in ((baseline, b"approved"), (changed, b"changed")):
+                with zipfile.ZipFile(file, "w") as archive:
+                    archive.writestr("dir/a.ini", b"read-only")
+                    archive.writestr("dir/b.ini", content)
+            command = ("--zip", baseline, "--zip-member-sha256", "dir/b.ini")
+            original = changed.read_bytes()
+            for members in ((), ("--zip-member-sha256", "dir/a.ini")):
+                with self.subTest(members=members):
+                    generated = self.run_audit(*command, *members)
+                    self.assertEqual(generated.returncode, 0, generated.stderr)
+                    manifest.write_text(generated.stdout, encoding="utf-8-sig")
+                    approved = manifest.read_bytes()
+                    for file, code in ((baseline, 0), (changed, 1)):
+                        result = self.run_audit("--zip", file, "--expect-zip-digests", manifest)
+                        self.assertEqual(result.returncode, code, result.stderr)
+                        rows = json.loads(result.stdout)["members"]
+                        self.assertEqual([row["matches"] for row in rows], [code == 0] + ([True] if members else []))
+                    self.assertEqual(manifest.read_bytes(), approved)
+            digest = hashlib.sha256(b"approved").hexdigest()
+            row = {"member": "dir/b.ini", "sha256": digest}
+            for label, contents in (
+                ("duplicate path", json.dumps({"members": [row, {**row, "member": "DIR\\B.INI"}]})),
+                ("duplicate field", '{"member":"dir/b.ini","member":"dir/a.ini","sha256":"' + digest + '"}'),
+                ("empty list", '{"members":[]}'),
+                ("verification report", json.dumps({**row, "matches": False})),
+                ("missing member", json.dumps({"members": [row, {**row, "member": "dir/absent.ini"}]})),
+                ("invalid digest", json.dumps({**row, "sha256": "invalid"})),
+            ):
+                with self.subTest(label=label):
+                    manifest.write_text(contents, encoding="utf-8")
+                    result = self.run_audit("--zip", changed, "--expect-zip-digests", manifest)
+                    self.assertEqual(result.returncode, 2, result.stderr)
+                    self.assertEqual(result.stdout, "")
+            for flags in (("--expect-zip-digests", manifest),
+                          (*command, "--expect-zip-digests", manifest),
+                          ("--zip", baseline, "--expect-zip-digests", manifest,
+                           "--expect-zip-member-sha256", "dir/b.ini", digest)):
+                invalid = self.run_audit(*flags)
+                self.assertEqual(invalid.returncode, 2)
+                self.assertEqual(invalid.stdout, "")
+            self.assertEqual(changed.read_bytes(), original)
+
     def test_zip_member_sha256_rejects_unverifiable_member_or_archive(self):
         with tempfile.TemporaryDirectory() as tmp:
             file = Path(tmp) / "test.zip"

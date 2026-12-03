@@ -156,5 +156,11 @@ python examples/zip_digest_demo.py --verify
 
 用 `--zip ARCHIVE --expect-zip-member-sha256 PATH HEX` 對照事先核准的 SHA-256，HEX 為 64 位十六進位字元，不分大小寫。可重複指定多組，每組會回報 `expected_sha256`、實際 `sha256` 和 `matches`；全部符合退出 0，可驗證但內容不符退出 1。同一成員不能重複指定，且不能與 `--zip-member-sha256` 混用。成員缺失、ZIP 校驗失敗或參數錯誤退出 2，不輸出部分結果。檢查保持唯讀且不解壓落地。
 
+可將**可信來源**執行 `--json --zip ARCHIVE --zip-member-sha256 PATH` 的單檔或多檔報告存成 UTF-8 JSON，再對待驗證的 ZIP 使用 `--zip ARCHIVE --expect-zip-digests FILE`。只用 `member` 和 `sha256` 核對，原報告的 `bytes`、`archive` 不作為核准條件。JSON 清單最多 4 MiB、10,000 個成員。重複路徑、混用其他摘要選項，或誤將驗證報告（含 `matches`）當核准清單，皆退出 2；部分內容不同退出 1，仍完整列出所有核對結果。此選項不檢查未列出的 ZIP 成員是否新增或移除。
+
+```sh
+python examples/zip_digest_demo.py --manifest
+```
+
 ## 接下來
-評估從既有的 JSON 摘要清單讀取核准值；用重複路徑和部分不符的清單驗證整批判定。
+為清單核對加入選用的完整檔案集合比對；用摘要相同但多出一個合成檔案的 ZIP 驗證能否攔下。

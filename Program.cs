@@ -1,7 +1,7 @@
 using System.Text.Json;
 using ModOverlayAudit;
 
-const string usage = "Usage: mod-overlay-audit [--json] [--expect-overwrites FILE | --compare-order FILE] MOD [MORE_MODS...] (normal scan requires 2+ mods)\nZIP metadata: mod-overlay-audit [--json] --zip ARCHIVE [--max-unpacked-mib N] [--zip-member-sha256 PATH]... | [--expect-zip-member-sha256 PATH HEX]...\nZIP contents: mod-overlay-audit [--json] --compare-zips FIRST SECOND [--max-unpacked-mib N] [--show-unique] [--require-same-files | --expect-file-changes FILE] [--expect-zip-overwrites FILE]";
+const string usage = "Usage: mod-overlay-audit [--json] [--expect-overwrites FILE | --compare-order FILE] MOD [MORE_MODS...] (normal scan requires 2+ mods)\nZIP metadata: mod-overlay-audit [--json] --zip ARCHIVE [--max-unpacked-mib N] [--zip-member-sha256 PATH | --expect-zip-member-sha256 PATH HEX | --expect-zip-digests FILE]\nZIP contents: mod-overlay-audit [--json] --compare-zips FIRST SECOND [--max-unpacked-mib N] [--show-unique] [--require-same-files | --expect-file-changes FILE] [--expect-zip-overwrites FILE]";
 if (args is ["--help"]) { Console.WriteLine(usage); return 0; }
 try {
     var json = false;
@@ -10,6 +10,7 @@ try {
     string? zip = null;
     var zipMembers = new List<string>();
     var expectedMembers = new List<(string Path, string Sha256)>();
+    string? expectedDigests = null;
     bool compareZips = false;
     bool showUnique = false;
     bool requireSameFiles = false;
@@ -30,6 +31,8 @@ try {
                 !args[i + 1].StartsWith("--", StringComparison.Ordinal)) zip = args[++i];
         else if (args[i] == "--zip-member-sha256" && i + 1 < args.Length &&
                 !args[i + 1].StartsWith("--", StringComparison.Ordinal)) zipMembers.Add(args[++i]);
+        else if (args[i] == "--expect-zip-digests" && expectedDigests is null && i + 1 < args.Length &&
+                !args[i + 1].StartsWith("--", StringComparison.Ordinal)) expectedDigests = args[++i];
         else if (args[i] == "--expect-zip-member-sha256") {
             if (i + 2 >= args.Length || args[i + 1].StartsWith("--", StringComparison.Ordinal) ||
                 args[i + 2].Length != 64 || !args[i + 2].All(Uri.IsHexDigit))
@@ -59,6 +62,8 @@ try {
         throw new ArgumentException("--zip-member-sha256 requires --zip");
     if (expectedMembers.Count != 0 && (zip is null || zipMembers.Count != 0))
         throw new ArgumentException("--expect-zip-member-sha256 requires --zip without --zip-member-sha256");
+    if (expectedDigests is not null && (zip is null || zipMembers.Count != 0 || expectedMembers.Count != 0))
+        throw new ArgumentException("--expect-zip-digests requires --zip without other member digest options");
     if (compareZips) {
         if (roots.Count != 2 || zip is not null || manifest is not null || baselineOrder is not null)
             throw new ArgumentException(usage);
@@ -111,6 +116,7 @@ try {
     }
     if (zip is not null) {
         if (roots.Count != 0 || manifest is not null || baselineOrder is not null) throw new ArgumentException(usage);
+        if (expectedDigests is not null) expectedMembers.AddRange(ZipDigestManifest.Load(expectedDigests));
         if (expectedMembers.Count != 0) {
             var digests = ZipAudit.DigestMembers(zip, expectedMembers.Select(member => member.Path).ToArray(),
                                                  (maxUnpackedMiB ?? 512) * 1024 * 1024);
