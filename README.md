@@ -162,5 +162,9 @@ python examples/zip_digest_demo.py --verify
 python examples/zip_digest_demo.py --manifest
 ```
 
+在 --expect-zip-digests 後加上 --require-exact-zip-members，可拒絕未列在清單中的檔案：摘要全符但多出檔案時退出 1，JSON 的 unexpected_members 會列出路徑。只比較檔案、不計目錄條目。缺少清單所列檔案仍退出 2；預設仍只核對清單內的檔案。
+
+    python examples/zip_digest_demo.py --exact
+
 ## 接下來
-為清單核對加入選用的完整檔案集合比對；用摘要相同但多出一個合成檔案的 ZIP 驗證能否攔下。
+驗證清單與 ZIP 中大小寫不同的路徑在完整核對時仍視為同一檔案。

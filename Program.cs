@@ -1,7 +1,7 @@
 using System.Text.Json;
 using ModOverlayAudit;
 
-const string usage = "Usage: mod-overlay-audit [--json] [--expect-overwrites FILE | --compare-order FILE] MOD [MORE_MODS...] (normal scan requires 2+ mods)\nZIP metadata: mod-overlay-audit [--json] --zip ARCHIVE [--max-unpacked-mib N] [--zip-member-sha256 PATH | --expect-zip-member-sha256 PATH HEX | --expect-zip-digests FILE]\nZIP contents: mod-overlay-audit [--json] --compare-zips FIRST SECOND [--max-unpacked-mib N] [--show-unique] [--require-same-files | --expect-file-changes FILE] [--expect-zip-overwrites FILE]";
+const string usage = "Usage: mod-overlay-audit [--json] [--expect-overwrites FILE | --compare-order FILE] MOD [MORE_MODS...] (normal scan requires 2+ mods)\nZIP metadata: mod-overlay-audit [--json] --zip ARCHIVE [--max-unpacked-mib N] [--zip-member-sha256 PATH | --expect-zip-member-sha256 PATH HEX | --expect-zip-digests FILE [--require-exact-zip-members]]\nZIP contents: mod-overlay-audit [--json] --compare-zips FIRST SECOND [--max-unpacked-mib N] [--show-unique] [--require-same-files | --expect-file-changes FILE] [--expect-zip-overwrites FILE]";
 if (args is ["--help"]) { Console.WriteLine(usage); return 0; }
 try {
     var json = false;
@@ -11,6 +11,7 @@ try {
     var zipMembers = new List<string>();
     var expectedMembers = new List<(string Path, string Sha256)>();
     string? expectedDigests = null;
+    bool exactZipMembers = false;
     bool compareZips = false;
     bool showUnique = false;
     bool requireSameFiles = false;
@@ -31,6 +32,7 @@ try {
                 !args[i + 1].StartsWith("--", StringComparison.Ordinal)) zip = args[++i];
         else if (args[i] == "--zip-member-sha256" && i + 1 < args.Length &&
                 !args[i + 1].StartsWith("--", StringComparison.Ordinal)) zipMembers.Add(args[++i]);
+        else if (args[i] == "--require-exact-zip-members" && !exactZipMembers) exactZipMembers = true;
         else if (args[i] == "--expect-zip-digests" && expectedDigests is null && i + 1 < args.Length &&
                 !args[i + 1].StartsWith("--", StringComparison.Ordinal)) expectedDigests = args[++i];
         else if (args[i] == "--expect-zip-member-sha256") {
@@ -62,6 +64,8 @@ try {
         throw new ArgumentException("--zip-member-sha256 requires --zip");
     if (expectedMembers.Count != 0 && (zip is null || zipMembers.Count != 0))
         throw new ArgumentException("--expect-zip-member-sha256 requires --zip without --zip-member-sha256");
+    if (exactZipMembers && expectedDigests is null)
+        throw new ArgumentException("--require-exact-zip-members requires --expect-zip-digests");
     if (expectedDigests is not null && (zip is null || zipMembers.Count != 0 || expectedMembers.Count != 0))
         throw new ArgumentException("--expect-zip-digests requires --zip without other member digest options");
     if (compareZips) {
@@ -118,25 +122,33 @@ try {
         if (roots.Count != 0 || manifest is not null || baselineOrder is not null) throw new ArgumentException(usage);
         if (expectedDigests is not null) expectedMembers.AddRange(ZipDigestManifest.Load(expectedDigests));
         if (expectedMembers.Count != 0) {
-            var digests = ZipAudit.DigestMembers(zip, expectedMembers.Select(member => member.Path).ToArray(),
-                                                 (maxUnpackedMiB ?? 512) * 1024 * 1024);
+            var (digests, unexpected) = ZipAudit.DigestMembers(zip, expectedMembers.Select(member => member.Path).ToArray(),
+                                                               (maxUnpackedMiB ?? 512) * 1024 * 1024, exactZipMembers);
             var members = digests.Zip(expectedMembers, (actual, expected) => new {
                 actual.Member, actual.Bytes, actual.Sha256, ExpectedSha256 = expected.Sha256,
                 Matches = actual.Sha256 == expected.Sha256
             }).ToArray();
-            bool passed = members.All(member => member.Matches);
-            if (json) Console.WriteLine(JsonSerializer.Serialize(new { Archive = zip, Passed = passed, Members = members },
-                new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower, WriteIndented = true }));
-            else foreach (var member in members)
-                Console.WriteLine($"{(member.Matches ? "MATCH" : "MISMATCH")} {JsonSerializer.Serialize(member.Member)} | " +
-                                  $"expected {member.ExpectedSha256} | actual {member.Sha256}");
+            bool passed = unexpected.Length == 0 && members.All(member => member.Matches);
+            if (json) {
+                object report = exactZipMembers
+                    ? new { Archive = zip, Passed = passed, Members = members, UnexpectedMembers = unexpected }
+                    : new { Archive = zip, Passed = passed, Members = members };
+                Console.WriteLine(JsonSerializer.Serialize(report, new JsonSerializerOptions {
+                    PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower, WriteIndented = true
+                }));
+            } else {
+                foreach (var member in members)
+                    Console.WriteLine($"{(member.Matches ? "MATCH" : "MISMATCH")} {JsonSerializer.Serialize(member.Member)} | " +
+                                      $"expected {member.ExpectedSha256} | actual {member.Sha256}");
+                foreach (var path in unexpected) Console.WriteLine($"UNEXPECTED {JsonSerializer.Serialize(path)}");
+            }
             return passed ? 0 : 1;
         }
         if (zipMembers.Count != 0) {
-            var digests = ZipAudit.DigestMembers(zip, zipMembers, (maxUnpackedMiB ?? 512) * 1024 * 1024);
+            var (digests, _) = ZipAudit.DigestMembers(zip, zipMembers, (maxUnpackedMiB ?? 512) * 1024 * 1024);
             if (json) {
                 var first = digests[0];
-                object response = digests.Count == 1
+                object response = digests.Length == 1
                     ? new { Archive = zip, first.Member, first.Bytes, first.Sha256 }
                     : new { Archive = zip, Members = digests };
                 Console.WriteLine(JsonSerializer.Serialize(response, new JsonSerializerOptions {

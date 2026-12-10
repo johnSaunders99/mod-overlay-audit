@@ -721,6 +721,33 @@ class OverlayCLI(unittest.TestCase):
                 self.assertEqual(invalid.stdout, "")
             self.assertEqual(changed.read_bytes(), original)
 
+    def test_zip_digest_manifest_can_require_exact_file_members(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            file = Path(tmp) / "mod.zip"
+            manifest = Path(tmp) / "approved.json"
+            for with_extra in (False, True):
+                with zipfile.ZipFile(file, "w") as archive:
+                    archive.writestr("dir/", b"")
+                    archive.writestr("dir/known.ini", b"approved")
+                    if with_extra:
+                        archive.writestr("extra.ini", b"unapproved")
+                original = file.read_bytes()
+                query = self.run_audit("--zip", file, "--zip-member-sha256", "dir/known.ini")
+                self.assertEqual(query.returncode, 0, query.stderr)
+                manifest.write_text(query.stdout, encoding="utf-8")
+                flags = ("--zip", file, "--expect-zip-digests", manifest)
+                ordinary = self.run_audit(*flags)
+                self.assertEqual(ordinary.returncode, 0, ordinary.stderr)
+                self.assertNotIn("unexpected_members", json.loads(ordinary.stdout))
+                exact = self.run_audit(*flags, "--require-exact-zip-members")
+                self.assertEqual(exact.returncode, int(with_extra), exact.stderr)
+                report = json.loads(exact.stdout)
+                self.assertTrue(report["members"][0]["matches"])
+                self.assertEqual(report["unexpected_members"], ["extra.ini"] if with_extra else [])
+                self.assertEqual(file.read_bytes(), original)
+            invalid = self.run_audit("--zip", file, "--require-exact-zip-members")
+            self.assertEqual(invalid.returncode, 2)
+
     def test_zip_member_sha256_rejects_unverifiable_member_or_archive(self):
         with tempfile.TemporaryDirectory() as tmp:
             file = Path(tmp) / "test.zip"

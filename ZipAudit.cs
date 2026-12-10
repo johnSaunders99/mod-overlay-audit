@@ -22,7 +22,8 @@ internal static class ZipAudit {
         return Inspect(archive, path, maximum).Report;
     }
 
-    internal static IReadOnlyList<ZipMemberDigest> DigestMembers(string path, IReadOnlyList<string> requested, long maximum) {
+    internal static (ZipMemberDigest[] Digests, string[] Unexpected) DigestMembers(
+        string path, IReadOnlyList<string> requested, long maximum, bool exact = false) {
         var normalized = requested.Select(name => name.Replace('\\', '/')).ToArray();
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (string name in normalized) {
@@ -43,8 +44,11 @@ internal static class ZipAudit {
                 throw new ArgumentException($"ZIP file member not found: {JsonSerializer.Serialize(name)}");
             selected.Add((member.Path, member.File));
         }
-        return selected.Select(member => new ZipMemberDigest(member.Path, member.Entry.Length,
-                                                            ZipPayload.Sha256(member.Entry))).ToArray();
+        var unexpected = exact ? members.Values.Where(member => member.File is not null && !seen.Contains(member.Path))
+            .Select(member => member.Path).OrderBy(name => name, StringComparer.Ordinal).ToArray() : Array.Empty<string>();
+        var digests = selected.Select(member => new ZipMemberDigest(member.Path, member.Entry.Length,
+                                                                  ZipPayload.Sha256(member.Entry))).ToArray();
+        return (digests, unexpected);
     }
 
     internal static (ZipReport Report, IReadOnlyDictionary<string, ZipMember> Members) Inspect(
