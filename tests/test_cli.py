@@ -748,6 +748,25 @@ class OverlayCLI(unittest.TestCase):
             invalid = self.run_audit("--zip", file, "--require-exact-zip-members")
             self.assertEqual(invalid.returncode, 2)
 
+    def test_exact_manifest_accepts_case_only_filename_changes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            baseline, changed, approval = (folder / name for name in ("base.zip", "after.zip", "approval.json"))
+            for file, name in ((baseline, "dir/known.ini"), (changed, "DIR/KNOWN.INI")):
+                with zipfile.ZipFile(file, "w") as archive:
+                    archive.writestr(name, b"approved")
+            query = self.run_audit("--zip", baseline, "--zip-member-sha256", "dir/known.ini")
+            self.assertEqual(query.returncode, 0, query.stderr)
+            approval.write_text(query.stdout, encoding="utf-8")
+            before = changed.read_bytes()
+            verified = self.run_audit("--zip", changed, "--expect-zip-digests", approval, "--require-exact-zip-members")
+            self.assertEqual(verified.returncode, 0, verified.stderr)
+            payload = json.loads(verified.stdout)
+            self.assertEqual(payload["unexpected_members"], [])
+            self.assertEqual(payload["members"][0]["member"], "DIR/KNOWN.INI")
+            self.assertTrue(payload["members"][0]["matches"])
+            self.assertEqual(changed.read_bytes(), before)
+
     def test_zip_member_sha256_rejects_unverifiable_member_or_archive(self):
         with tempfile.TemporaryDirectory() as tmp:
             file = Path(tmp) / "test.zip"

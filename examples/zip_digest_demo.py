@@ -46,7 +46,7 @@ with tempfile.TemporaryDirectory(dir=WORK) as tmp:
         assert [row["matches"] for row in json.loads(approved.stdout)["members"]] == [True, True]
         changed = Path(tmp) / "changed.zip"
         with zipfile.ZipFile(changed, "w", compression=zipfile.ZIP_DEFLATED) as zip_file:
-            zip_file.writestr(MEMBER, PAYLOAD)
+            zip_file.writestr(MEMBER.upper() if options.exact else MEMBER, PAYLOAD)
             zip_file.writestr(EXTRA, MARKER if options.exact else MARKER + b"-changed")
             if options.exact:
                 zip_file.writestr("unexpected.ini", b"synthetic extra")
@@ -56,6 +56,7 @@ with tempfile.TemporaryDirectory(dir=WORK) as tmp:
         assert result.returncode == 1 and [row["matches"] for row in rows] == [True, options.exact]
         unexpected = json.loads(result.stdout).get("unexpected_members")
         if options.exact:
+            assert rows[0]["member"] == MEMBER.upper()
             assert unexpected == ["unexpected.ini"]
         assert (archive.read_bytes() == original and changed.read_bytes() == original_changed and
                 manifest.read_bytes() == queried.stdout)

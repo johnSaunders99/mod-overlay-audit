@@ -166,5 +166,7 @@ python examples/zip_digest_demo.py --manifest
 
     python examples/zip_digest_demo.py --exact
 
+檔名僅大小寫不同不算新增檔案（依 Windows 規則比對）；輸出保留 ZIP 內實際的路徑拼法。範例同時確認另一個真正多出的檔案仍被攔下。
+
 ## 接下來
-驗證清單與 ZIP 中大小寫不同的路徑在完整核對時仍視為同一檔案。
+用 ZIP 內同時具有兩個僅大小寫不同的路徑驗證：完整清單核對必須拒絕有歧義的封存檔。
