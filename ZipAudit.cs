@@ -1,10 +1,15 @@
 using System.IO.Compression;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 
 namespace ModOverlayAudit;
 
-internal record ZipIssue(string Path, string Kind);
+internal record ZipIssue(string Path, string Kind,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ConflictsWith = null) {
+    public string DescribePaths() => JsonSerializer.Serialize(Path) +
+        (ConflictsWith is null ? "" : $" conflicts with {JsonSerializer.Serialize(ConflictsWith)}");
+}
 internal record ZipMember(string Path, ZipArchiveEntry? File) {
     public string DisplayPath => File is null ? Path + "/" : Path;
 }
@@ -36,7 +41,7 @@ internal static class ZipAudit {
         var (report, members) = Inspect(archive, path, maximum);
         if (!report.Passed) {
             var issue = report.Issues[0];
-            throw new InvalidDataException($"ZIP failed metadata checks: {issue.Kind} at {JsonSerializer.Serialize(issue.Path)}; inspect with --zip");
+            throw new InvalidDataException($"ZIP failed metadata checks: {issue.Kind} at {issue.DescribePaths()}; inspect with --zip");
         }
         var selected = new List<(string Path, ZipArchiveEntry Entry)>();
         foreach (string name in normalized) {
@@ -61,7 +66,7 @@ internal static class ZipAudit {
         void Register(string name, ZipArchiveEntry? file) {
             if (members.TryGetValue(name, out var prior)) {
                 if ((file is null) != (prior.File is null)) issues.Add(new ZipIssue(name, "file_directory"));
-                else if (file is not null) issues.Add(new ZipIssue(name, "duplicate_path"));
+                else if (file is not null) issues.Add(new ZipIssue(name, "duplicate_path", prior.Path));
             } else members[name] = new ZipMember(name, file);
         }
         foreach (var entry in archive.Entries) {

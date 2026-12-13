@@ -69,7 +69,7 @@ internal static class ZipCompare {
         var (audit, members) = ZipAudit.Inspect(archive, path, maximum);
         if (!audit.Passed) {
             var first = audit.Issues[0];
-            throw new InvalidDataException($"{side} ZIP failed metadata checks: {first.Kind} at {JsonSerializer.Serialize(first.Path)}; inspect with --zip");
+            throw new InvalidDataException($"{side} ZIP failed metadata checks: {first.Kind} at {first.DescribePaths()}; inspect with --zip");
         }
         return members;
     }

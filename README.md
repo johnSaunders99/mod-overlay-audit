@@ -168,5 +168,7 @@ python examples/zip_digest_demo.py --manifest
 
 檔名僅大小寫不同不算新增檔案（依 Windows 規則比對）；輸出保留 ZIP 內實際的路徑拼法。範例同時確認另一個真正多出的檔案仍被攔下。
 
+但若同一 ZIP 同時含有 `dir/known.ini` 與 `DIR/KNOWN.INI`，即使內容相同，也不能任選其一。`--zip` 的 JSON 會在 `duplicate_path` 問題中以 `path` 和 `conflicts_with` 指出兩個路徑。完整清單核對時會退出 2，將衝突寫到標準錯誤，不輸出部分摘要。
+
 ## 接下來
-用 ZIP 內同時具有兩個僅大小寫不同的路徑驗證：完整清單核對必須拒絕有歧義的封存檔。
+用斜線和反斜線混用的 ZIP 重現路徑衝突，驗證訊息能區分兩筆原始檔名。

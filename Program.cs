@@ -163,7 +163,7 @@ try {
             PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower, WriteIndented = true
         }));
         else {
-            foreach (var issue in audit.Issues) Console.WriteLine($"{issue.Kind,-20} {JsonSerializer.Serialize(issue.Path)}");
+            foreach (var issue in audit.Issues) Console.WriteLine($"{issue.Kind,-20} {issue.DescribePaths()}");
             Console.WriteLine($"{audit.Entries} ZIP entries | {audit.DeclaredUnpackedBytes} declared unpacked bytes | {audit.Issues.Count} issues");
         }
         return audit.Passed ? 0 : 1;

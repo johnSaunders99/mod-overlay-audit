@@ -767,6 +767,31 @@ class OverlayCLI(unittest.TestCase):
             self.assertTrue(payload["members"][0]["matches"])
             self.assertEqual(changed.read_bytes(), before)
 
+    def test_exact_manifest_rejects_zip_case_aliases_even_with_identical_bytes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            file, manifest = Path(tmp) / "aliases.zip", Path(tmp) / "approval.json"
+            first, second = "dir/known.ini", "DIR/KNOWN.INI"
+            digest = hashlib.sha256(b"approved").hexdigest()
+            manifest.write_text(json.dumps({"member": first, "sha256": digest}), encoding="utf-8")
+            for content in (b"approved", b"other"):
+                with self.subTest(content=content):
+                    with zipfile.ZipFile(file, "w") as archive:
+                        archive.writestr(first, b"approved")
+                        archive.writestr(second, content)
+                    before = file.read_bytes(), manifest.read_bytes()
+                    scan = self.run_audit("--zip", file)
+                    self.assertEqual(scan.returncode, 1, scan.stderr)
+                    self.assertEqual(json.loads(scan.stdout)["issues"], [
+                        {"kind": "duplicate_path", "path": second, "conflicts_with": first}])
+                    check = self.run_audit("--zip", file, "--expect-zip-digests", manifest,
+                                           "--require-exact-zip-members")
+                    self.assertEqual(check.returncode, 2)
+                    self.assertEqual(check.stdout, "")
+                    for detail in ("duplicate_path", first, second):
+                        self.assertIn(detail, check.stderr)
+                    self.assertEqual((file.read_bytes(), manifest.read_bytes()), before)
+                    self.assertCountEqual(Path(tmp).iterdir(), [file, manifest])
+
     def test_zip_member_sha256_rejects_unverifiable_member_or_archive(self):
         with tempfile.TemporaryDirectory() as tmp:
             file = Path(tmp) / "test.zip"

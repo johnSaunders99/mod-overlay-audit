@@ -58,12 +58,22 @@ with tempfile.TemporaryDirectory(dir=WORK) as tmp:
         if options.exact:
             assert rows[0]["member"] == MEMBER.upper()
             assert unexpected == ["unexpected.ini"]
+            aliases = Path(tmp) / "aliases.zip"
+            with zipfile.ZipFile(aliases, "w", compression=zipfile.ZIP_DEFLATED) as zip_file:
+                zip_file.writestr(MEMBER, PAYLOAD)
+                zip_file.writestr(MEMBER.upper(), PAYLOAD)
+                zip_file.writestr(EXTRA, MARKER)
+            before = aliases.read_bytes()
+            refused = subprocess.run([*command[:-1], str(aliases), *verify], cwd=ROOT, capture_output=True)
+            assert refused.returncode == 2 and not refused.stdout
+            assert all(value.encode() in refused.stderr for value in ("duplicate_path", MEMBER, MEMBER.upper()))
+            assert aliases.read_bytes() == before
         assert (archive.read_bytes() == original and changed.read_bytes() == original_changed and
                 manifest.read_bytes() == queried.stdout)
         assert not any((Path(tmp) / name).exists() for name in ("effects", "icons"))
         print(json.dumps({"approved_exit": approved.returncode, "changed_exit": result.returncode,
                           "matches": [row["matches"] for row in rows], "inputs_unchanged": True,
-                          **({"unexpected_members": unexpected} if options.exact else {})}))
+                          **({"unexpected_members": unexpected, "alias_exit": refused.returncode} if options.exact else {})}))
         raise SystemExit(0)
     if options.verify:
         pin = hashlib.sha256(PAYLOAD).hexdigest()
