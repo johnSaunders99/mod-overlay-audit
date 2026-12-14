@@ -767,6 +767,22 @@ class OverlayCLI(unittest.TestCase):
             self.assertTrue(payload["members"][0]["matches"])
             self.assertEqual(changed.read_bytes(), before)
 
+    def test_zip_mixed_separators_report_original_names(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            file = Path(tmp) / "mixed.zip"
+            first, second = "dir/known.ini", "dir\\known.ini"
+            with zipfile.ZipFile(file, "w") as archive:
+                for name in (first, "dir!known.ini"):
+                    archive.writestr(name, b"synthetic")
+            # zipfile normalizes separators on Windows; patch both ZIP headers.
+            file.write_bytes(file.read_bytes().replace(b"dir!known.ini", second.encode()))
+            before = file.read_bytes()
+            run = self.run_audit("--zip", file)
+            self.assertEqual(run.returncode, 1, run.stderr)
+            self.assertEqual(json.loads(run.stdout)["issues"], [
+                {"kind": "duplicate_path", "path": second, "conflicts_with": first}])
+            self.assertEqual(file.read_bytes(), before)
+
     def test_exact_manifest_rejects_zip_case_aliases_even_with_identical_bytes(self):
         with tempfile.TemporaryDirectory() as tmp:
             file, manifest = Path(tmp) / "aliases.zip", Path(tmp) / "approval.json"

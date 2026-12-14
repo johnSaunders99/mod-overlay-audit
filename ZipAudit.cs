@@ -66,7 +66,7 @@ internal static class ZipAudit {
         void Register(string name, ZipArchiveEntry? file) {
             if (members.TryGetValue(name, out var prior)) {
                 if ((file is null) != (prior.File is null)) issues.Add(new ZipIssue(name, "file_directory"));
-                else if (file is not null) issues.Add(new ZipIssue(name, "duplicate_path", prior.Path));
+                else if (file is not null) issues.Add(new ZipIssue(file.FullName, "duplicate_path", prior.File!.FullName));
             } else members[name] = new ZipMember(name, file);
         }
         foreach (var entry in archive.Entries) {
