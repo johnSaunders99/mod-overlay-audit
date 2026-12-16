@@ -783,6 +783,15 @@ class OverlayCLI(unittest.TestCase):
                 {"kind": "duplicate_path", "path": second, "conflicts_with": first}])
             self.assertEqual(file.read_bytes(), before)
 
+            manifest = Path(tmp) / "approval.json"
+            manifest.write_text(json.dumps({"member": first, "sha256": hashlib.sha256(b"synthetic").hexdigest()}),
+                                encoding="utf-8")
+            run = self.run_audit("--zip", file, "--expect-zip-digests", manifest, "--require-exact-zip-members")
+            self.assertEqual((run.returncode, run.stdout), (2, ""))
+            for spelling in (first, second):
+                self.assertIn(json.dumps(spelling), run.stderr)
+            self.assertEqual(file.read_bytes(), before)
+
     def test_exact_manifest_rejects_zip_case_aliases_even_with_identical_bytes(self):
         with tempfile.TemporaryDirectory() as tmp:
             file, manifest = Path(tmp) / "aliases.zip", Path(tmp) / "approval.json"
