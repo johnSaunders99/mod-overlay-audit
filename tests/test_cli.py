@@ -771,26 +771,30 @@ class OverlayCLI(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             file = Path(tmp) / "mixed.zip"
             first, second = "dir/known.ini", "dir\\known.ini"
-            with zipfile.ZipFile(file, "w") as archive:
-                for name in (first, "dir!known.ini"):
-                    archive.writestr(name, b"synthetic")
-            # zipfile normalizes separators on Windows; patch both ZIP headers.
-            file.write_bytes(file.read_bytes().replace(b"dir!known.ini", second.encode()))
-            before = file.read_bytes()
-            run = self.run_audit("--zip", file)
-            self.assertEqual(run.returncode, 1, run.stderr)
-            self.assertEqual(json.loads(run.stdout)["issues"], [
-                {"kind": "duplicate_path", "path": second, "conflicts_with": first}])
-            self.assertEqual(file.read_bytes(), before)
+            for order, earlier, later in (
+                ((first, "dir!known.ini"), first, second),
+                (("dir!known.ini", first), second, first),
+            ):
+                with zipfile.ZipFile(file, "w") as archive:
+                    for name in order:
+                        archive.writestr(name, b"synthetic")
+                # zipfile normalizes separators on Windows; patch both ZIP headers.
+                file.write_bytes(file.read_bytes().replace(b"dir!known.ini", second.encode()))
+                before = file.read_bytes()
+                run = self.run_audit("--zip", file)
+                self.assertEqual(run.returncode, 1, run.stderr)
+                self.assertEqual(json.loads(run.stdout)["issues"], [
+                    {"kind": "duplicate_path", "path": later, "conflicts_with": earlier}])
+                self.assertEqual(file.read_bytes(), before)
 
-            manifest = Path(tmp) / "approval.json"
-            manifest.write_text(json.dumps({"member": first, "sha256": hashlib.sha256(b"synthetic").hexdigest()}),
-                                encoding="utf-8")
-            run = self.run_audit("--zip", file, "--expect-zip-digests", manifest, "--require-exact-zip-members")
-            self.assertEqual((run.returncode, run.stdout), (2, ""))
-            for spelling in (first, second):
-                self.assertIn(json.dumps(spelling), run.stderr)
-            self.assertEqual(file.read_bytes(), before)
+                manifest = Path(tmp) / "approval.json"
+                manifest.write_text(json.dumps({"member": first, "sha256": hashlib.sha256(b"synthetic").hexdigest()}),
+                                    encoding="utf-8")
+                run = self.run_audit("--zip", file, "--expect-zip-digests", manifest, "--require-exact-zip-members")
+                self.assertEqual((run.returncode, run.stdout), (2, ""))
+                for spelling in (first, second):
+                    self.assertIn(json.dumps(spelling), run.stderr)
+                self.assertEqual(file.read_bytes(), before)
 
     def test_exact_manifest_rejects_zip_case_aliases_even_with_identical_bytes(self):
         with tempfile.TemporaryDirectory() as tmp:
