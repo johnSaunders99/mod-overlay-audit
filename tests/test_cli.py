@@ -767,6 +767,22 @@ class OverlayCLI(unittest.TestCase):
             self.assertTrue(payload["members"][0]["matches"])
             self.assertEqual(changed.read_bytes(), before)
 
+    def test_exact_manifest_accepts_single_backslash_spelling(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            file, manifest = Path(tmp) / "single.zip", Path(tmp) / "approval.json"
+            with zipfile.ZipFile(file, "w") as archive:
+                archive.writestr("dir!known.ini", b"approved")
+            file.write_bytes(file.read_bytes().replace(b"dir!known.ini", b"dir\\known.ini"))
+            before = file.read_bytes()
+            manifest.write_text(json.dumps({"member": "dir/known.ini", "sha256": hashlib.sha256(b"approved").hexdigest()}),
+                                encoding="utf-8")
+            result = self.run_audit("--zip", file, "--expect-zip-digests", manifest, "--require-exact-zip-members")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            data = json.loads(result.stdout)
+            self.assertEqual(data["unexpected_members"], [])
+            self.assertTrue(data["members"][0]["matches"])
+            self.assertEqual(file.read_bytes(), before)
+
     def test_zip_mixed_separators_report_original_names(self):
         with tempfile.TemporaryDirectory() as tmp:
             file = Path(tmp) / "mixed.zip"
